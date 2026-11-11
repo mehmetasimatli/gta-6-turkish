@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Ekran Cevirisi</title>
+<style>
+  /* OBS Tarayici Kaynagi: 1920x1080, oyun goruntusunun ustunde.
+     Adres cubugu ayarlari:
+       ?test=1      -> ornek yazilar (konum/boyut ayarlamak icin)
+       ?opak=0.85   -> arka plan koyulugu (0-1) */
+  html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
+  .oge {
+    position: absolute; box-sizing: border-box;
+    padding: 0.1em 0.35em; border-radius: 4px;
+    background: rgba(0, 0, 0, var(--opak, 0.85)); color: #fff;
+    font-family: "Segoe UI", Arial, sans-serif; font-weight: 600; line-height: 1.15;
+    text-shadow: 0 1px 2px #000; overflow-wrap: anywhere;
+  }
+  .ortali { transform: translateX(-50%); text-align: center; }
+</style>
+</head>
+<body>
+<script>
+  const p = new URLSearchParams(location.search);
+  if (p.get("opak")) document.documentElement.style.setProperty("--opak", p.get("opak"));
+
+  function ciz(veri) {
+    document.querySelectorAll(".oge").forEach((e) => e.remove());
+    for (const o of veri.ogeler) {
+      const d = document.createElement("div");
+      d.className = "oge";
+      d.textContent = o.tr;
+      d.title = o.en || "";
+      d.style.fontSize = (o.satir * 0.8 * innerHeight) + "px";
+      d.style.top = (o.y * 100) + "vh";
+      d.style.minHeight = (o.h * 100) + "vh";
+      d.style.minWidth = (o.w * 100) + "vw";
+      // Ekranin ortasindaki yazilar (altyazilar) ortali kalsin, digerleri sola dayali
+      const merkez = o.x + o.w / 2;
+      if (Math.abs(merkez - 0.5) < 0.06) {
+        d.classList.add("ortali");
+        d.style.left = (merkez * 100) + "vw";
+        d.style.maxWidth = "90vw";
+      } else {
+        d.style.left = (o.x * 100) + "vw";
+        d.style.maxWidth = (Math.max(o.w * 1.6, 0.15) * 100) + "vw";
+      }
+      document.body.appendChild(d);
+    }
+  }
+
+  if (p.get("test") === "1") {
+    ciz({ ogeler: [
+      { x: 0.30, y: 0.86, w: 0.40, h: 0.07, satir: 0.032, tr: "Hey, yardım edecek misin etmeyecek misin? Polisler peşimizde!" },
+      { x: 0.04, y: 0.10, w: 0.16, h: 0.035, satir: 0.03, tr: "Görev: Arabayı kaçır" },
+      { x: 0.04, y: 0.16, w: 0.12, h: 0.03, satir: 0.03, tr: "Ayarlar" },
+    ]});
+  } else {
+    // Python kapanip acilinca otomatik yeniden baglanir
+    new EventSource("/events").onmessage = (ev) => ciz(JSON.parse(ev.data));
+  }
+</script>
+</body>
+</html>
