@@ -3,3 +3,4 @@ mss
 deepl
 deep-translator
 numpy
+obsws-python

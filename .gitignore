@@ -3,3 +3,4 @@ __pycache__/
 .env
 ceviri_onbellek.json
 *.png
+canli_*.txt

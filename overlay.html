@@ -6,58 +6,84 @@
 <style>
   /* OBS Tarayici Kaynagi: 1920x1080, oyun goruntusunun ustunde.
      Adres cubugu ayarlari:
-       ?test=1      -> ornek yazilar (konum/boyut ayarlamak icin)
-       ?opak=0.85   -> arka plan koyulugu (0-1) */
+       ?gecikme=1500 -> OBS'teki goruntu gecikmesi (ms); obs_kurulum.py ile ayni olmali
+       ?test=1       -> ornek yazilar (konum/boyut ayarlamak icin)
+       ?opak=0.9     -> arka plan koyulugu (0-1, varsayilan 1 = tam siyah) */
   html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
   .oge {
     position: absolute; box-sizing: border-box;
+    display: flex; align-items: center;
     padding: 0.1em 0.35em; border-radius: 4px;
-    background: rgba(0, 0, 0, var(--opak, 0.85)); color: #fff;
+    background: rgba(0, 0, 0, var(--opak, 1)); color: #fff;
     font-family: "Segoe UI", Arial, sans-serif; font-weight: 600; line-height: 1.15;
     text-shadow: 0 1px 2px #000; overflow-wrap: anywhere;
   }
-  .ortali { transform: translateX(-50%); text-align: center; }
+  .ortali { transform: translateX(-50%); justify-content: center; text-align: center; }
 </style>
 </head>
 <body>
 <script>
   const p = new URLSearchParams(location.search);
   if (p.get("opak")) document.documentElement.style.setProperty("--opak", p.get("opak"));
+  const GECIKME = parseInt(p.get("gecikme") ?? "1500");
+  const port = p.get("port") || "8765";
 
-  function ciz(veri) {
-    document.querySelectorAll(".oge").forEach((e) => e.remove());
-    for (const o of veri.ogeler) {
-      const d = document.createElement("div");
-      d.className = "oge";
-      d.textContent = o.tr;
-      d.title = o.en || "";
-      d.style.fontSize = (o.satir * 0.8 * innerHeight) + "px";
-      d.style.top = (o.y * 100) + "vh";
-      d.style.minHeight = (o.h * 100) + "vh";
-      d.style.minWidth = (o.w * 100) + "vw";
-      // Ekranin ortasindaki yazilar (altyazilar) ortali kalsin, digerleri sola dayali
-      const merkez = o.x + o.w / 2;
-      if (Math.abs(merkez - 0.5) < 0.06) {
-        d.classList.add("ortali");
-        d.style.left = (merkez * 100) + "vw";
-        d.style.maxWidth = "90vw";
-      } else {
-        d.style.left = (o.x * 100) + "vw";
-        d.style.maxWidth = (Math.max(o.w * 1.6, 0.15) * 100) + "vw";
-      }
-      document.body.appendChild(d);
+  const ogeler = new Map();   // id -> veri (programdan gelen son hali)
+  const kutular = new Map();  // id -> ekrandaki div
+  let sonMesaj = Date.now();
+
+  function kutuGuncelle(d, o) {
+    if (d.textContent !== o.tr) d.textContent = o.tr;   // bos ise sadece siyah kutu (Ingilizceyi ortur)
+    d.style.fontSize = (o.satir * 0.8 * innerHeight) + "px";
+    d.style.top = (o.y * 100) + "vh";
+    d.style.minHeight = (o.h * 100) + "vh";
+    d.style.minWidth = (o.w * 100) + "vw";
+    const merkez = o.x + o.w / 2;
+    if (Math.abs(merkez - 0.5) < 0.06) {           // ekranin ortasi: altyazi
+      d.classList.add("ortali");
+      d.style.left = (merkez * 100) + "vw";
+      d.style.maxWidth = "90vw";
+    } else {                                        // diger yazilar: sola dayali
+      d.classList.remove("ortali");
+      d.style.left = (o.x * 100) + "vw";
+      d.style.maxWidth = (Math.max(o.w * 1.6, 0.15) * 100) + "vw";
     }
   }
 
+  // Her ekran yenilenmesinde: izleyicinin su an gordugu ana (simdi - GECIKME) gore ciz
+  function dongu() {
+    const simdi = Date.now();
+    const sanal = simdi - GECIKME;
+    if (simdi - sonMesaj > 4000) ogeler.clear();    // program kapandiysa ekrani temizle
+
+    for (const [id, o] of ogeler) {
+      const gorunur = o.basla <= sanal && (o.bitis === null || sanal < o.bitis);
+      let d = kutular.get(id);
+      if (gorunur) {
+        if (!d) { d = document.createElement("div"); d.className = "oge"; document.body.appendChild(d); kutular.set(id, d); }
+        kutuGuncelle(d, o);
+      } else if (d) {
+        d.remove(); kutular.delete(id);
+      }
+      if (o.bitis !== null && sanal > o.bitis + 3000) ogeler.delete(id);
+    }
+    for (const [id, d] of kutular) if (!ogeler.has(id)) { d.remove(); kutular.delete(id); }
+    requestAnimationFrame(dongu);
+  }
+
   if (p.get("test") === "1") {
-    ciz({ ogeler: [
+    const ornek = [
       { x: 0.30, y: 0.86, w: 0.40, h: 0.07, satir: 0.032, tr: "Hey, yardım edecek misin etmeyecek misin? Polisler peşimizde!" },
       { x: 0.04, y: 0.10, w: 0.16, h: 0.035, satir: 0.03, tr: "Görev: Arabayı kaçır" },
-      { x: 0.04, y: 0.16, w: 0.12, h: 0.03, satir: 0.03, tr: "Ayarlar" },
-    ]});
+      { x: 0.04, y: 0.16, w: 0.12, h: 0.03, satir: 0.03, tr: "" },
+    ];
+    ornek.forEach((o, i) => kutuGuncelle(Object.assign(document.body.appendChild(document.createElement("div")), { className: "oge" }), o));
   } else {
-    // Python kapanip acilinca otomatik yeniden baglanir
-    new EventSource("/events").onmessage = (ev) => ciz(JSON.parse(ev.data));
+    new EventSource(`http://localhost:${port}/events`).onmessage = (ev) => {
+      sonMesaj = Date.now();
+      for (const o of JSON.parse(ev.data).ogeler) ogeler.set(o.id, o);
+    };
+    requestAnimationFrame(dongu);
   }
 </script>
 </body>

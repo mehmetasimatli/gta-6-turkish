@@ -1,4 +1,4 @@
-﻿"""
+"""
 Ekran cevirmeni: oyun goruntusundeki tum Ingilizce yazilari (altyazi, menu,
 gorev yazilari...) okur, DeepL ile Turkceye cevirir ve OBS'te her yazinin
 tam ustune Turkcesini yerlestirir.
@@ -53,6 +53,10 @@ class Cevirmen:
         if ONBELLEK.exists():
             self.onbellek = json.loads(ONBELLEK.read_text(encoding="utf-8"))
         self._kayit_bekliyor = False
+        self._kilit = threading.Lock()
+        self._bekleyen = set()
+        self._kuyruk = queue.Queue()
+        threading.Thread(target=self._arka_plan, daemon=True).start()
 
         if tur == "deepl":
             import deepl
@@ -71,10 +75,31 @@ class Cevirmen:
 
     def bul(self, anahtar):
         """Onbellekte birebir ya da cok benzer (OCR farki) bir ceviri var mi?"""
-        if anahtar in self.onbellek:
-            return self.onbellek[anahtar]
-        yakin = difflib.get_close_matches(anahtar, self.onbellek.keys(), n=1, cutoff=0.92)
-        return self.onbellek[yakin[0]] if yakin else None
+        with self._kilit:
+            if anahtar in self.onbellek:
+                return self.onbellek[anahtar]
+            anahtarlar = list(self.onbellek)
+        yakin = difflib.get_close_matches(anahtar, anahtarlar, n=1, cutoff=0.92)
+        if yakin:
+            with self._kilit:
+                self.onbellek[anahtar] = self.onbellek[yakin[0]]  # sonraki sefer hizli bulunsun
+                return self.onbellek[anahtar]
+        return None
+
+    def iste(self, metinler):
+        """Ceviriyi arka planda baslatir; ekran okumasi beklemeden devam eder."""
+        yeni = {k: v for k, v in metinler.items() if k not in self._bekleyen}
+        if yeni:
+            self._bekleyen.update(yeni)
+            self._kuyruk.put(yeni)
+
+    def _arka_plan(self):
+        while True:
+            metinler = self._kuyruk.get()
+            try:
+                self.cevir(metinler)
+            finally:
+                self._bekleyen.difference_update(metinler)
 
     def cevir(self, metinler):
         """{anahtar: ingilizce} -> {anahtar: turkce}. Tek istekte toplu ceviri."""
@@ -101,18 +126,20 @@ class Cevirmen:
                 return {}
 
         cikti = dict(zip(anahtarlar, sonuc))
-        self.onbellek.update(cikti)
-        self._kayit_bekliyor = True
+        with self._kilit:
+            self.onbellek.update(cikti)
+            self._kayit_bekliyor = True
         for en, tr in zip(ingilizce, sonuc):
             print(f"EN: {en}\nTR: {tr}\n")
         return cikti
 
     def kaydet(self):
-        if self._kayit_bekliyor:
-            ONBELLEK.write_text(
-                json.dumps(self.onbellek, ensure_ascii=False, indent=0), encoding="utf-8"
-            )
+        with self._kilit:
+            if not self._kayit_bekliyor:
+                return
+            veri = json.dumps(self.onbellek, ensure_ascii=False, indent=0)
             self._kayit_bekliyor = False
+        ONBELLEK.write_text(veri, encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -132,7 +159,7 @@ def anahtar_yap(metin):
     return re.sub(r"\s+", " ", metin.lower()).strip(" .,!?-:;'\"")
 
 
-def yazilari_bul(ocr, kare, en_dusuk_guven=0.7):
+def yazilari_bul(ocr, kare, en_dusuk_guven=0.6):
     """Karedeki yazi satirlarini [{x,y,w,h,metin}] olarak dondurur (piksel)."""
     sonuc, _ = ocr(kare)
     satirlar = []
@@ -209,10 +236,17 @@ class KameraKaynagi:
         if not self._k.isOpened():
             sys.exit(f"!! Kamera {no} acilamadi. OBS'te 'Sanal Kamerayi Baslat'a bastiniz mi?")
         self.ad = f"Kamera {no}"
+        # Kameradan surekli okuyup en yeni kareyi tutar; boylece hep guncel kare islenir
+        self._son = None
+        threading.Thread(target=self._oku, daemon=True).start()
+
+    def _oku(self):
+        while True:
+            ok, kare = self._k.read()
+            self._son = kare if ok else None
 
     def kare(self):
-        ok, kare = self._k.read()
-        return kare if ok else None
+        return self._son
 
 
 def kaynaklari_listele():
@@ -231,6 +265,27 @@ def kaynaklari_listele():
             print(f"  kamera:{i}  {boyut}")
         k.release()
     print()
+
+
+def obs_hazirla(kaynak_adi="ceviri"):
+    """OBS WebSocket aciksa: Sanal Kamerayi baslatir ve ceviri sayfasini yeniler."""
+    sifre = os.environ.get("OBS_WS_PASSWORD")
+    if not sifre:
+        return
+    try:
+        import obsws_python as obs
+
+        c = obs.ReqClient(
+            host="localhost", port=int(os.environ.get("OBS_WS_PORT", 4455)), password=sifre, timeout=3
+        )
+        if not c.get_virtual_cam_status().output_active:
+            c.start_virtual_cam()
+            time.sleep(2)
+            print("OBS            : Sanal Kamera baslatildi")
+        c.press_input_properties_button(kaynak_adi, "refreshnocache")
+        print(f"OBS            : '{kaynak_adi}' kaynagi yenilendi")
+    except Exception as e:  # noqa: BLE001
+        print(f"OBS            : baglanilamadi ({type(e).__name__}). OBS acik mi, WebSocket etkin mi?")
 
 
 def kaynak_ac(tanim):
@@ -268,8 +323,6 @@ class Yayinci:
 
 
 def sunucu_baslat(yayinci, port):
-    html = (KLASOR / "overlay.html").read_bytes()
-
     class Isleyici(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -279,11 +332,12 @@ def sunucu_baslat(yayinci, port):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
-                self.wfile.write(html)
+                self.wfile.write((KLASOR / "overlay.html").read_bytes())  # her seferinde guncel
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("Access-Control-Allow-Origin", "*")  # OBS "Yerel dosya" icin
             self.end_headers()
             q = yayinci.ekle()
             try:
@@ -299,7 +353,13 @@ def sunucu_baslat(yayinci, port):
             finally:
                 yayinci.cikar(q)
 
-    sunucu = ThreadingHTTPServer(("127.0.0.1", port), Isleyici)
+    class Sunucu(ThreadingHTTPServer):
+        allow_reuse_address = False  # Windows'ta ikinci kopyanin ayni portu almasini engeller
+
+    try:
+        sunucu = Sunucu(("127.0.0.1", port), Isleyici)
+    except OSError:
+        sys.exit(f"!! Program zaten acik gorunuyor (port {port} kullanimda). Once digerini kapatin.")
     sunucu.daemon_threads = True
     threading.Thread(target=sunucu.serve_forever, daemon=True).start()
 
@@ -307,51 +367,90 @@ def sunucu_baslat(yayinci, port):
 # --------------------------------------------------------------------------- #
 # Ana dongu
 # --------------------------------------------------------------------------- #
+def _ortusme(a, b):
+    """Iki kutunun kesisim alani / kucuk kutunun alani."""
+    gen = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    yuk = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    if gen <= 0 or yuk <= 0:
+        return 0.0
+    return gen * yuk / max(min(a["w"] * a["h"], b["w"] * b["h"]), 1)
+
+
 class Takipci:
     """
-    Ekrandaki bloklari kareler arasinda takip eder:
-    - Bir yazi 2 kare ust uste gorulmeden cevrilmez (gecis anindaki yarim yazilar
-      kotayi yemesin diye). Onbellekte olan yazi hemen gosterilir.
-    - Bir karede kaybolan yazi hemen silinmez (titreme olmasin diye).
+    Ekrandaki her yaziya bir yasam suresi verir: basla / bitis (saniye, saat zamani).
+    Yayin goruntusu GECIKME kadar geride oldugu icin, sayfa her yaziyi tam
+    [basla+GECIKME, bitis+GECIKME) araliginda gosterir. Araligi bilerek genis tutuyoruz:
+    - basla: yazinin GORULMEDIGI son okumanin zamani (yazi bu ikisinin arasinda belirdi)
+    - bitis: yazinin ilk kayboldugu okumanin zamani (2 okuma ust uste yoksa kesinlesir)
+    Boylece Ingilizce yazi izleyiciye hic gorunmez. Ceviri gelmediyse bos siyah kutu ortur.
     """
+
+    PAY = 0.1  # sn: sanal kamera gecikmesi + emniyet payi
 
     def __init__(self, cevirmen):
         self.cevirmen = cevirmen
-        self.gorulen = {}    # anahtar -> ust uste gorulme sayisi
-        self.ekrandaki = {}  # anahtar -> {"blok", "tr", "kayip"}
+        self.ogeler = {}
+        self.onceki_t = None
+        self._oturum = int(time.time())
+        self._sayac = 0
 
-    def guncelle(self, bloklar):
-        simdi = {b["anahtar"]: b for b in bloklar}
-        self.gorulen = {k: self.gorulen.get(k, 0) + 1 for k in simdi}
+    def _eslestir(self, b):
+        for o in self.ogeler.values():
+            if o["bitis"] is None and _ortusme(o["blok"], b) > 0.4:
+                benzerlik = difflib.SequenceMatcher(None, o["blok"]["anahtar"], b["anahtar"]).ratio()
+                if benzerlik > 0.9:  # sadece OCR farklari; yeni cumle yeni oge olur
+                    return o
+        return None
 
-        cevrilecek = {}
-        for k, b in simdi.items():
-            tr = self.cevirmen.bul(k)
+    def guncelle(self, bloklar, t):
+        gorulen = set()
+        for b in bloklar:
+            o = self._eslestir(b)
+            if o is None:
+                self._sayac += 1
+                basla = (self.onceki_t if self.onceki_t is not None else t) - self.PAY
+                o = {"id": f"{self._oturum}-{self._sayac}", "basla": basla, "bitis": None, "tr": None}
+                self.ogeler[o["id"]] = o
+            o.update(blok=b, kayip=0, ilk_kayip=None)
+            gorulen.add(o["id"])
+            tr = self.cevirmen.bul(b["anahtar"])
             if tr is not None:
-                self.ekrandaki[k] = {"blok": b, "tr": tr, "kayip": 0}
-            elif self.gorulen[k] >= 2:
-                cevrilecek[k] = b["metin"]
+                o["tr"] = tr
+            elif o["tr"] is None:
+                self.cevirmen.iste({b["anahtar"]: b["metin"]})
 
-        for k, tr in self.cevirmen.cevir(cevrilecek).items():
-            self.ekrandaki[k] = {"blok": simdi[k], "tr": tr, "kayip": 0}
+        for o in list(self.ogeler.values()):
+            if o["id"] in gorulen:
+                continue
+            if o["bitis"] is None:
+                o["kayip"] += 1
+                if o["kayip"] == 1:
+                    o["ilk_kayip"] = t
+                elif o["kayip"] >= 2:
+                    o["bitis"] = o["ilk_kayip"]
+            elif t - o["bitis"] > 5:
+                del self.ogeler[o["id"]]
 
-        for k in list(self.ekrandaki):
-            if k not in simdi:
-                self.ekrandaki[k]["kayip"] += 1
-                if self.ekrandaki[k]["kayip"] > 1:
-                    del self.ekrandaki[k]
-        return list(self.ekrandaki.values())
+        self.onceki_t = t
+        return list(self.ogeler.values())
 
 
-def ogelere_cevir(gosterilecek, gen, yuk):
-    ogeler = []
-    for g in gosterilecek:
-        b = g["blok"]
-        ogeler.append({
-            "x": b["x"] / gen, "y": b["y"] / yuk, "w": b["w"] / gen, "h": b["h"] / yuk,
-            "satir": b["satir_boyu"] / yuk, "tr": g["tr"], "en": b["metin"],
+def ogelere_cevir(ogeler, gen, yuk):
+    """Piksel kutularini 0-1 arasina cevirir; Ingilizceyi tam ortmek icin kutuyu biraz buyutur."""
+    cikti = []
+    for o in ogeler:
+        b = o["blok"]
+        pay = 0.25 * b["satir_boyu"]
+        cikti.append({
+            "id": o["id"],
+            "x": (b["x"] - pay) / gen, "y": (b["y"] - pay) / yuk,
+            "w": (b["w"] + 2 * pay) / gen, "h": (b["h"] + 2 * pay) / yuk,
+            "satir": b["satir_boyu"] / yuk, "tr": o["tr"] or "", "en": b["metin"],
+            "basla": int(o["basla"] * 1000),
+            "bitis": int(o["bitis"] * 1000) if o["bitis"] is not None else None,
         })
-    return {"ogeler": ogeler}
+    return {"ogeler": cikti}
 
 
 def tek_resim(yol, ocr, cevirmen):
@@ -374,8 +473,9 @@ def main():
     p.add_argument("--kaynak", default="ekran:1", help="ekran:N veya kamera:N")
     p.add_argument("--cevirmen", choices=["deepl", "google", "test"], default="deepl")
     p.add_argument("--resim", help="tek bir ekran goruntusunu isle ve cik")
-    p.add_argument("--aralik", type=float, default=0.4, help="iki okuma arasi en az sure (sn)")
+    p.add_argument("--aralik", type=float, default=0.15, help="iki okuma arasi en az sure (sn)")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--ayrinti", action="store_true", help="her okumada ne goruldugunu yazdir")
     a = p.parse_args()
 
     if a.liste:
@@ -389,9 +489,11 @@ def main():
         tek_resim(a.resim, ocr, cevirmen)
         return
 
-    kaynak = kaynak_ac(a.kaynak)
     yayinci = Yayinci()
     sunucu_baslat(yayinci, a.port)
+    if a.kaynak.startswith("kamera"):
+        obs_hazirla()
+    kaynak = kaynak_ac(a.kaynak)
     takipci = Takipci(cevirmen)
 
     print(f"Goruntu kaynagi: {kaynak.ad}")
@@ -409,7 +511,11 @@ def main():
                 continue
             yuk, gen = kare.shape[:2]
             bloklar = bloklara_birlestir(yazilari_bul(ocr, kare))
-            yayinci.gonder(ogelere_cevir(takipci.guncelle(bloklar), gen, yuk))
+            ogeler = takipci.guncelle(bloklar, t)
+            yayinci.gonder(ogelere_cevir(ogeler, gen, yuk))
+            if a.ayrinti:
+                print(f"[{time.time() - t:.2f} sn] okunan={[b['metin'][:30] for b in bloklar]} "
+                      f"takip={[(o['tr'] or '...')[:20] for o in ogeler if o['bitis'] is None]}")
 
             if time.time() - son_kayit > 30:
                 cevirmen.kaydet()
