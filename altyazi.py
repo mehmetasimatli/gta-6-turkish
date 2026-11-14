@@ -29,6 +29,7 @@ import numpy as np
 
 KLASOR = Path(__file__).resolve().parent
 ONBELLEK = KLASOR / "ceviri_onbellek.json"
+SOZLUK = KLASOR / "sozluk.json"
 
 
 def env_oku():
@@ -52,6 +53,11 @@ class Cevirmen:
         self.onbellek = {}
         if ONBELLEK.exists():
             self.onbellek = json.loads(ONBELLEK.read_text(encoding="utf-8"))
+        # sozluk.json: {"ingilizce": "turkce"} - DeepL'in yanlis cevirdiklerini elle duzeltmek icin
+        self.sozluk = {}
+        if SOZLUK.exists():
+            self.sozluk = {anahtar_yap(k): v for k, v in
+                           json.loads(SOZLUK.read_text(encoding="utf-8-sig")).items()}
         self._kayit_bekliyor = False
         self._kilit = threading.Lock()
         self._bekleyen = set()
@@ -74,35 +80,43 @@ class Cevirmen:
             self._t = GoogleTranslator(source="en", target="tr")
 
     def bul(self, anahtar):
-        """Onbellekte birebir ya da cok benzer (OCR farki) bir ceviri var mi?"""
+        """Once sozluk (elle duzeltmeler), sonra onbellek (birebir ya da OCR farki kadar benzer)."""
+        if anahtar in self.sozluk:
+            return self.sozluk[anahtar]
         with self._kilit:
             if anahtar in self.onbellek:
                 return self.onbellek[anahtar]
             anahtarlar = list(self.onbellek)
         yakin = difflib.get_close_matches(anahtar, anahtarlar, n=1, cutoff=0.92)
+        # uzun paragraflarda basa eklenmis bir baslik da %92 benzer cikar; uzunluk farki
+        # sadece OCR hatasi kadar (birkac harf) olmali
+        if yakin and abs(len(yakin[0]) - len(anahtar)) > max(4, 0.03 * len(anahtar)):
+            yakin = []
         if yakin:
             with self._kilit:
                 self.onbellek[anahtar] = self.onbellek[yakin[0]]  # sonraki sefer hizli bulunsun
                 return self.onbellek[anahtar]
         return None
 
-    def iste(self, metinler):
+    def iste(self, metinler, baglam=None):
         """Ceviriyi arka planda baslatir; ekran okumasi beklemeden devam eder."""
         yeni = {k: v for k, v in metinler.items() if k not in self._bekleyen}
         if yeni:
             self._bekleyen.update(yeni)
-            self._kuyruk.put(yeni)
+            self._kuyruk.put((yeni, baglam))
 
     def _arka_plan(self):
         while True:
-            metinler = self._kuyruk.get()
+            metinler, baglam = self._kuyruk.get()
             try:
-                self.cevir(metinler)
+                self.cevir(metinler, baglam)
             finally:
                 self._bekleyen.difference_update(metinler)
 
-    def cevir(self, metinler):
-        """{anahtar: ingilizce} -> {anahtar: turkce}. Tek istekte toplu ceviri."""
+    def cevir(self, metinler, baglam=None):
+        """{anahtar: ingilizce} -> {anahtar: turkce}. Tek istekte toplu ceviri.
+        baglam: ekrandaki diger yazilar; DeepL kisa basliklari buna gore cevirir
+        ("SENTENCE" -> cumle degil ceza). Baglam kotadan dusmez."""
         if not metinler:
             return {}
         anahtarlar, ingilizce = list(metinler), list(metinler.values())
@@ -110,7 +124,8 @@ class Cevirmen:
             sonuc = [f"[TR] {m}" for m in ingilizce]
         elif self.tur == "deepl":
             try:
-                yanit = self._t.translate_text(ingilizce, source_lang="EN", target_lang="TR")
+                ek = {"context": "Video game screen text. " + baglam} if baglam else {}
+                yanit = self._t.translate_text(ingilizce, source_lang="EN", target_lang="TR", **ek)
             except self._deepl.QuotaExceededException:
                 print("!! DeepL aylik kotasi doldu.")
                 return {}
@@ -171,10 +186,42 @@ def yazilari_bul(ocr, kare, en_dusuk_guven=0.6):
             continue
         xs = [p[0] for p in kutu]
         ys = [p[1] for p in kutu]
-        satirlar.append(
-            {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys), "metin": metin}
-        )
+        s = {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys), "metin": metin}
+        s["renk"], s["zemin"] = renkleri_olc(kare, s)
+        satirlar.append(s)
     return satirlar
+
+
+def renkleri_olc(kare, s):
+    """Satirin yazi rengini ve arkasindaki zemin rengini (BGR) olcer.
+    Zemin: kutunun hemen disindaki ince seridin ortanca rengi.
+    Yazi : kutunun icinde zeminden en cok ayrisan piksellerin ortanca rengi."""
+    yuk, gen = kare.shape[:2]
+    x1, y1 = max(int(s["x"]), 0), max(int(s["y"]), 0)
+    x2, y2 = min(int(s["x"] + s["w"]), gen), min(int(s["y"] + s["h"]), yuk)
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return (255, 255, 255), (0, 0, 0)
+    p = max(3, int(0.25 * (y2 - y1)))
+    dx1, dy1, dx2, dy2 = max(x1 - p, 0), max(y1 - p, 0), min(x2 + p, gen), min(y2 + p, yuk)
+    dis = kare[dy1:dy2, dx1:dx2].astype(np.int16)
+    maske = np.ones(dis.shape[:2], bool)
+    maske[y1 - dy1:y2 - dy1, x1 - dx1:x2 - dx1] = False
+    serit = dis[maske] if maske.any() else dis.reshape(-1, 3)
+    zemin = np.median(serit, axis=0)
+    ic = kare[y1:y2, x1:x2].reshape(-1, 3).astype(np.int16)
+    uzak = np.abs(ic - zemin).sum(axis=1)
+    esik = np.percentile(uzak, 85)
+    yazi = np.median(ic[uzak >= esik], axis=0)
+    return tuple(int(v) for v in yazi), tuple(int(v) for v in zemin)
+
+
+def _renk_farki(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b))
+
+
+def _hex(bgr):
+    b, g, r = bgr
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def bloklara_birlestir(satirlar):
@@ -187,8 +234,11 @@ def bloklara_birlestir(satirlar):
             bosluk = s["y"] - (son["y"] + son["h"])
             ust_uste = min(son["x"] + son["w"], s["x"] + s["w"]) - max(son["x"], s["x"])
             benzer_boy = 0.7 < s["h"] / max(son["h"], 1) < 1.4
+            # farkli renkteki satirlar (sari baslik + beyaz metin, secili menu ogesi) ayri kalir
+            ayni_renk = _renk_farki(s["renk"], son["renk"]) < 80
             # Paragraf satirlari sik durur (bosluk < ~yarim satir); menu ogeleri daha seyrek
-            if -0.3 * s["h"] < bosluk < 0.45 * s["h"] and ust_uste > 0.3 * min(s["w"], son["w"]) and benzer_boy:
+            if (-0.3 * s["h"] < bosluk < 0.45 * s["h"] and ust_uste > 0.3 * min(s["w"], son["w"])
+                    and benzer_boy and ayni_renk):
                 b["satirlar"].append(s)
                 b["son"] = s
                 break
@@ -206,6 +256,9 @@ def bloklara_birlestir(satirlar):
         sonuc.append({
             "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1,
             "satir_boyu": sum(s["h"] for s in ss) / len(ss),
+            "satir_sayisi": len(ss),
+            "renk": ss[0]["renk"],
+            "zemin": tuple(int(np.median([s["zemin"][i] for s in ss])) for i in range(3)),
             "metin": metin, "anahtar": anahtar_yap(metin),
         })
     return sonuc
@@ -395,30 +448,46 @@ class Takipci:
         self._oturum = int(time.time())
         self._sayac = 0
 
-    def _eslestir(self, b):
+    def _eslestir(self, b, kullanilan):
+        """Ayni yaziyi bir onceki okumada bul. Once ayni yerde arar; bulamazsa kayan yazi
+        (jenerik, kayan liste) olabilir diye ayni hizada, yukari/asagi kaymis halini arar."""
+        aday, aday_mesafe = None, None
         for o in self.ogeler.values():
-            if o["bitis"] is None and _ortusme(o["blok"], b) > 0.4:
-                benzerlik = difflib.SequenceMatcher(None, o["blok"]["anahtar"], b["anahtar"]).ratio()
-                if benzerlik > 0.9:  # sadece OCR farklari; yeni cumle yeni oge olur
-                    return o
-        return None
+            if o["bitis"] is not None or o["id"] in kullanilan:
+                continue
+            benzerlik = difflib.SequenceMatcher(None, o["blok"]["anahtar"], b["anahtar"]).ratio()
+            if benzerlik <= 0.9:  # sadece OCR farklari; yeni cumle yeni oge olur
+                continue
+            ob = o["blok"]
+            if _ortusme(ob, b) > 0.4:
+                return o
+            yatay = min(ob["x"] + ob["w"], b["x"] + b["w"]) - max(ob["x"], b["x"])
+            mesafe = abs((b["y"] + b["h"] / 2) - (ob["y"] + ob["h"] / 2))
+            if yatay > 0.5 * min(ob["w"], b["w"]) and mesafe < max(8 * b["h"], 150):
+                if aday is None or mesafe < aday_mesafe:
+                    aday, aday_mesafe = o, mesafe
+        return aday
 
     def guncelle(self, bloklar, t):
         gorulen = set()
+        baglam = " | ".join(b["metin"] for b in bloklar)[:2000]
         for b in bloklar:
-            o = self._eslestir(b)
+            o = self._eslestir(b, gorulen)
             if o is None:
                 self._sayac += 1
                 basla = (self.onceki_t if self.onceki_t is not None else t) - self.PAY
                 o = {"id": f"{self._oturum}-{self._sayac}", "basla": basla, "bitis": None, "tr": None}
                 self.ogeler[o["id"]] = o
             o.update(blok=b, kayip=0, ilk_kayip=None)
+            # konum gecmisi: sayfa kayan yazilarin aradaki konumunu buradan hesaplar
+            o.setdefault("iz", []).append((t, b["x"], b["y"]))
+            del o["iz"][:-12]
             gorulen.add(o["id"])
             tr = self.cevirmen.bul(b["anahtar"])
             if tr is not None:
                 o["tr"] = tr
             elif o["tr"] is None:
-                self.cevirmen.iste({b["anahtar"]: b["metin"]})
+                self.cevirmen.iste({b["anahtar"]: b["metin"]}, baglam)
 
         for o in list(self.ogeler.values()):
             if o["id"] in gorulen:
@@ -446,7 +515,10 @@ def ogelere_cevir(ogeler, gen, yuk):
             "id": o["id"],
             "x": (b["x"] - pay) / gen, "y": (b["y"] - pay) / yuk,
             "w": (b["w"] + 2 * pay) / gen, "h": (b["h"] + 2 * pay) / yuk,
-            "satir": b["satir_boyu"] / yuk, "tr": o["tr"] or "", "en": b["metin"],
+            "satir": b["satir_boyu"] / yuk, "satir_sayisi": b["satir_sayisi"],
+            "renk": _hex(b["renk"]), "zemin": _hex(b["zemin"]),
+            "tr": o["tr"] or "", "en": b["metin"],
+            "iz": [[int(t * 1000), (x - pay) / gen, (y - pay) / yuk] for t, x, y in o.get("iz", [])],
             "basla": int(o["basla"] * 1000),
             "bitis": int(o["bitis"] * 1000) if o["bitis"] is not None else None,
         })
@@ -460,7 +532,9 @@ def tek_resim(yol, ocr, cevirmen):
     t = time.time()
     bloklar = bloklara_birlestir(yazilari_bul(ocr, kare))
     print(f"{len(bloklar)} yazi bloku bulundu ({time.time() - t:.2f} sn):\n")
-    ceviri = cevirmen.cevir({b["anahtar"]: b["metin"] for b in bloklar if cevirmen.bul(b["anahtar"]) is None})
+    baglam = " | ".join(b["metin"] for b in bloklar)[:2000]
+    ceviri = cevirmen.cevir({b["anahtar"]: b["metin"] for b in bloklar if cevirmen.bul(b["anahtar"]) is None},
+                            baglam)
     for b in bloklar:
         tr = ceviri.get(b["anahtar"]) or cevirmen.bul(b["anahtar"])
         print(f"  ({b['x']:.0f},{b['y']:.0f}) {b['metin']!r} -> {tr!r}")

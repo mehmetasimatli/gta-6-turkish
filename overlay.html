@@ -8,15 +8,19 @@
      Adres cubugu ayarlari:
        ?gecikme=1500 -> OBS'teki goruntu gecikmesi (ms); obs_kurulum.py ile ayni olmali
        ?test=1       -> ornek yazilar (konum/boyut ayarlamak icin)
-       ?opak=0.9     -> arka plan koyulugu (0-1, varsayilan 1 = tam siyah) */
+       ?font=Arial   -> yazi tipi (varsayilan Bahnschrift: cogu oyun arayuzune yakin, Windows'ta hazir)
+     Renkler: her yazinin rengi ve arkasindaki zemin rengi oyundan olculur (altyazi.py). */
   html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
   .oge {
     position: absolute; box-sizing: border-box;
     display: flex; align-items: center;
-    padding: 0.1em 0.35em; border-radius: 4px;
-    background: rgba(0, 0, 0, var(--opak, 1)); color: #fff;
-    font-family: "Segoe UI", Arial, sans-serif; font-weight: 600; line-height: 1.15;
-    text-shadow: 0 1px 2px #000; overflow-wrap: anywhere;
+    padding: 0 0.15em;
+    background: var(--zemin, #000); color: var(--renk, #fff);
+    /* kenarlari zemin rengiyle yumusatir; kutu oyuna karisir */
+    box-shadow: 0 0 0.35em 0.25em var(--zemin, #000);
+    font-family: var(--font, "Bahnschrift"), "Segoe UI", Arial, sans-serif;
+    font-weight: 400; line-height: 1.12;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.55); overflow-wrap: anywhere;
   }
   .ortali { transform: translateX(-50%); justify-content: center; text-align: center; }
 </style>
@@ -24,7 +28,7 @@
 <body>
 <script>
   const p = new URLSearchParams(location.search);
-  if (p.get("opak")) document.documentElement.style.setProperty("--opak", p.get("opak"));
+  if (p.get("font")) document.documentElement.style.setProperty("--font", JSON.stringify(p.get("font")));
   const GECIKME = parseInt(p.get("gecikme") ?? "1500");
   const port = p.get("port") || "8765";
 
@@ -32,21 +36,69 @@
   const kutular = new Map();  // id -> ekrandaki div
   let sonMesaj = Date.now();
 
+  // buyuk-kucuk harf, bosluk ve noktalama farklarini yok sayarak karsilastirmak icin
+  const sade = (m) => (m || "").toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}]/gu, "")
+    .replace(/ı/g, "i");
+
+  // Yazinin izleyicinin gordugu andaki (sanal) konumu. Yayin gecikmeli oldugu icin
+  // kayan yazilarda o anin oncesindeki ve sonrasindaki okumayi biliyoruz: aradaki
+  // konumu hesaplariz, kutu yaziyla birlikte akici kayar. Uclarda son hiz ile devam (en fazla 1 sn).
+  function konum(o, sanal) {
+    const iz = o.iz;
+    if (!iz || iz.length === 0) return [o.x, o.y];
+    if (iz.length === 1) return [iz[0][1], iz[0][2]];
+    let a, b;
+    if (sanal <= iz[0][0]) { a = iz[0]; b = iz[1]; }
+    else if (sanal >= iz[iz.length - 1][0]) { a = iz[iz.length - 2]; b = iz[iz.length - 1]; }
+    else {
+      let i = 0;
+      while (iz[i + 1][0] < sanal) i++;
+      a = iz[i]; b = iz[i + 1];
+    }
+    const sure = b[0] - a[0];
+    if (sure <= 0) return [b[1], b[2]];
+    const sinir = 1000;   // tahmini en fazla 1 sn ileri/geri uzat
+    const tt = Math.min(Math.max(sanal, a[0] - sinir), b[0] + sinir);
+    const k = (tt - a[0]) / sure;
+    return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  }
+
+  function konumla(d, o, sanal) {
+    const [x, y] = konum(o, sanal);
+    d.style.top = (y * 100) + "vh";
+    d.style.left = ((d._altyazi ? x + o.w / 2 : x) * 100) + "vw";
+  }
+
   function kutuGuncelle(d, o) {
-    if (d.textContent !== o.tr) d.textContent = o.tr;   // bos ise sadece siyah kutu (Ingilizceyi ortur)
-    d.style.fontSize = (o.satir * 0.8 * innerHeight) + "px";
+    // ayni yazi, ayni boy, ayni renk ise tekrar olcmeye gerek yok (konum her karede ayrica ayarlanir)
+    const anahtar = [o.tr, o.w, o.h, o.satir, o.renk, o.zemin].join("|");
+    if (d._anahtar === anahtar) return;
+    d._anahtar = anahtar;
+
+    if (d.textContent !== o.tr) d.textContent = o.tr;   // bos ise sadece zemin rengi kutu (Ingilizceyi ortur)
+    d.style.setProperty("--renk", o.renk || "#fff");
+    d.style.setProperty("--zemin", o.zemin || "#000");
     d.style.top = (o.y * 100) + "vh";
     d.style.minHeight = (o.h * 100) + "vh";
-    d.style.minWidth = (o.w * 100) + "vw";
+    d.style.height = "auto";
     const merkez = o.x + o.w / 2;
-    if (Math.abs(merkez - 0.5) < 0.06) {           // ekranin ortasi: altyazi
-      d.classList.add("ortali");
-      d.style.left = (merkez * 100) + "vw";
-      d.style.maxWidth = "90vw";
-    } else {                                        // diger yazilar: sola dayali
-      d.classList.remove("ortali");
-      d.style.left = (o.x * 100) + "vw";
-      d.style.maxWidth = (Math.max(o.w * 1.6, 0.15) * 100) + "vw";
+    const altyazi = Math.abs(merkez - 0.5) < 0.06;    // ekranin ortasi: altyazi
+    d._altyazi = altyazi;
+    d.classList.toggle("ortali", altyazi);
+    d.style.left = ((altyazi ? merkez : o.x) * 100) + "vw";
+    d.style.minWidth = (o.w * 100) + "vw";
+    // Turkce genelde daha uzun: once orijinal genislikte kalip yaziyi kucult,
+    // sigmazsa (altyazida) yana, digerlerinde biraz asagi uzamasina izin ver
+    d.style.maxWidth = altyazi ? "90vw" : (o.w * 100) + "vw";
+
+    // OCR kutusu harflerin ust-alt tasmalarini da icerir; gercek yazi boyu ~%75'i
+    const tamBoy = o.satir * 0.75 * innerHeight;
+    const hedefYuk = o.h * innerHeight + 2;
+    let boy = tamBoy;
+    d.style.fontSize = boy + "px";
+    while (boy > tamBoy * 0.6 && (d.scrollHeight > hedefYuk || d.scrollWidth > d.clientWidth + 1)) {
+      boy *= 0.93;
+      d.style.fontSize = boy + "px";
     }
   }
 
@@ -57,11 +109,14 @@
     if (simdi - sonMesaj > 4000) ogeler.clear();    // program kapandiysa ekrani temizle
 
     for (const [id, o] of ogeler) {
-      const gorunur = o.basla <= sanal && (o.bitis === null || sanal < o.bitis);
+      // isim, logo, rakam gibi cevirisi ayni kalan yazilara dokunma: orijinali gorunsun
+      const ayni = o.tr && sade(o.tr) === sade(o.en);
+      const gorunur = !ayni && o.basla <= sanal && (o.bitis === null || sanal < o.bitis);
       let d = kutular.get(id);
       if (gorunur) {
         if (!d) { d = document.createElement("div"); d.className = "oge"; document.body.appendChild(d); kutular.set(id, d); }
         kutuGuncelle(d, o);
+        konumla(d, o, sanal);
       } else if (d) {
         d.remove(); kutular.delete(id);
       }

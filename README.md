@@ -46,7 +46,7 @@ OBS'i açın, sonra `baslat.bat`'a (masaüstünde "GTA Ceviri") çift tıklayın
 
 Faydalı seçenekler (`altyazi.py`):
 - `--liste` : ekranları/kameraları listeler (Sanal Kamera numarasını bulmak için)
-- `--kaynak kamera:N` : Sanal Kamera numarası (şu an 1)
+- `--kaynak kamera:N` : Sanal Kamera numarası (capture kart takılıyken 2)
 - `--resim dosya.png` : tek bir ekran görüntüsünü dener
 - `--cevirmen test` : DeepL kullanmadan yerleşimi dener
 - `--ayrinti` : her okumada ne görüldüğünü yazdırır
@@ -56,6 +56,8 @@ Faydalı seçenekler (`altyazi.py`):
 - [x] Ekran okuma + DeepL çeviri + önbellek
 - [x] OBS'te birebir hizalı, gecikmeli yerleşim (testte 542 karede 0 İngilizce sızıntı)
 - [x] OBS WebSocket ile otomatik kurulum
-- [ ] Capture card (henüz yok; USB 3.0, 1080p60, HDMI passthrough, UVC önerilir)
+- [x] Capture card: UGREEN 25773 (OBS'te MJPEG 1080p60 seçili olmalı; YUY2 siyah ekran verir)
+- [x] Yazı rengi/zemini oyundan ölçülüyor, başlıklar ayrı, kayan yazılar takip ediliyor
+- [x] `sozluk.json`: DeepL'in yanlış çevirdiklerini elle düzeltme
 - [ ] GTA argosu için sözlük (ör. "bricks" → uyuşturucu paketi)
 - [ ] Sanal Kamera numarasını otomatik bulma
