@@ -20,7 +20,8 @@
     box-shadow: 0 0 0.35em 0.25em var(--zemin, #000);
     font-family: var(--font, "Bahnschrift"), "Segoe UI", Arial, sans-serif;
     font-weight: 400; line-height: 1.12;
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.55); overflow-wrap: anywhere;
+    /* kelimeler ortadan bolunmez ("Seçenekl/er"); sigmazsa yazi kuculur, gerekirse kutu genisler */
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.55); overflow-wrap: normal; word-break: normal;
   }
   .ortali { transform: translateX(-50%); justify-content: center; text-align: center; }
 </style>
@@ -71,9 +72,13 @@
 
   function kutuGuncelle(d, o) {
     // ayni yazi, ayni boy, ayni renk ise tekrar olcmeye gerek yok (konum her karede ayrica ayarlanir)
-    const anahtar = [o.tr, o.w, o.h, o.satir, o.renk, o.zemin].join("|");
+    const anahtar = [o.tr, o.w, o.h, o.satir, o.renk, o.zemin, o.kenar].join("|");
     if (d._anahtar === anahtar) return;
     d._anahtar = anahtar;
+    // ustunde/altinda baska yazi varsa (konusanin adi) yumusak golge o tarafa tasmasin
+    const [ustKenar, altKenar] = o.kenar || [false, false];
+    d.style.clipPath = (ustKenar || altKenar)
+      ? `inset(${ustKenar ? 0 : "-2em"} -2em ${altKenar ? 0 : "-2em"} -2em)` : "";
 
     if (d.textContent !== o.tr) d.textContent = o.tr;   // bos ise sadece zemin rengi kutu (Ingilizceyi ortur)
     d.style.setProperty("--renk", o.renk || "#fff");
@@ -100,6 +105,8 @@
       boy *= 0.93;
       d.style.fontSize = boy + "px";
     }
+    // en kucuk boyda bile tek bir kelime sigmiyorsa kutu yana genislesin (kelime bolunmesin)
+    if (d.scrollWidth > d.clientWidth + 1) d.style.maxWidth = "none";
   }
 
   // Her ekran yenilenmesinde: izleyicinin su an gordugu ana (simdi - GECIKME) gore ciz

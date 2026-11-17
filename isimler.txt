@@ -1,0 +1,37 @@
+# Cevrilmeyecek isimler: oyun, yer, karakter, marka adlari. Her satira bir isim.
+# Buyuk/kucuk harfe dikkat: "A Way Out" korunur, cumle icindeki "a way out" normal cevrilir.
+# Ise yaramayan ya da yanlis bir satir varsa silin. Degisiklik program yeniden acilinca gecerli olur.
+A Way Out
+Hazelight Studios
+Brothers: A Tale of Two Sons
+PlayStation
+Grand Theft Auto
+Grand Theft Auto VI
+Rockstar Games
+Vice City
+Leonida
+Port Gellhorn
+Grassrivers
+Ambrosia
+Mount Kalaga
+Leonida Keys
+Lucia
+Jason
+
+# Assassin's Creed
+Assassin's Creed
+Animus
+Abstergo
+Ubisoft
+
+Assassin's Creed Odyssey
+Ubisoft Connect
+Ubisoft Club
+Helix
+Alexios
+Kassandra
+# logolar (sadece BUYUK harfli halleri; menudeki "Connect" yine cevrilir)
+CONNECT
+CLUB
+ALEXIOS
+KASSANDRA

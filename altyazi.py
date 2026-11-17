@@ -30,6 +30,15 @@ import numpy as np
 KLASOR = Path(__file__).resolve().parent
 ONBELLEK = KLASOR / "ceviri_onbellek.json"
 SOZLUK = KLASOR / "sozluk.json"
+ISIMLER = KLASOR / "isimler.txt"  # cevrilmeyecek isimler (oyun, yer, karakter adlari)
+ISIM_TEMIZLIK = KLASOR / "ceviri_onbellek_isimler.json"  # onbellegi hangi isimler icin temizledik
+
+
+def isimleri_oku():
+    if not ISIMLER.exists():
+        return []
+    return [s.strip() for s in ISIMLER.read_text(encoding="utf-8-sig").splitlines()
+            if s.strip() and not s.lstrip().startswith("#")]
 
 
 def env_oku():
@@ -58,8 +67,10 @@ class Cevirmen:
         if SOZLUK.exists():
             self.sozluk = {anahtar_yap(k): v for k, v in
                            json.loads(SOZLUK.read_text(encoding="utf-8-sig")).items()}
-        self._kayit_bekliyor = False
         self._kilit = threading.Lock()
+        self._isimler_ayarla(isimleri_oku())
+        self._kayit_bekliyor = False
+        self._onbellegi_temizle()
         self._bekleyen = set()
         self._kuyruk = queue.Queue()
         threading.Thread(target=self._arka_plan, daemon=True).start()
@@ -79,6 +90,64 @@ class Cevirmen:
 
             self._t = GoogleTranslator(source="en", target="tr")
 
+    # ----- cevrilmeyecek isimler ------------------------------------------------
+    def _isimler_ayarla(self, isimler):
+        """Isimler buyuk/kucuk harfe duyarli aranir: "A Way Out" korunur ama cumle icindeki
+        "we need to find a way out" normal cevrilir."""
+        self.isimler = sorted(set(isimler), key=len, reverse=True)
+        # OCR bosluklari yutabilir ("AWayOut", "Taleof TwoSons"): kelime aralari esnek
+        self._isim_sade = {_sade(i): i for i in self.isimler}
+        self._isim_anahtarlari = set(self._isim_sade)
+
+        def desen(i):
+            govde = r"\s*".join(re.escape(k) for k in i.split())
+            return govde if " " in i else govde + r"(?!\w)"  # tek kelime: "Jasons" eslesmesin
+        self._isim_desen = (re.compile(r"(?<!\w)(" + "|".join(desen(i) for i in self.isimler) + ")")
+                            if self.isimler else None)
+
+    def _onbellegi_temizle(self, yeni=None):
+        """Isim listesine yeni eklenen bir isim eski cevirilerde cevrilmisse o ceviriler silinir,
+        yazi tekrar gorulunce isim korunarak yeniden cevrilir. Her isim icin BIR KEZ yapilir
+        (yoksa "find a way out" gibi normal cumleler her acilista bosuna yeniden cevrilirdi)."""
+        try:
+            yapilan = set(json.loads(ISIM_TEMIZLIK.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            yapilan = set()
+        yeni = (self._isim_anahtarlari if yeni is None else {_sade(yeni)}) - yapilan
+        if not yeni:
+            return
+        with self._kilit:
+            silinecek = [k for k, v in self.onbellek.items()
+                         if any(i in _sade(k) and i not in _sade(v) for i in yeni)]
+            for k in silinecek:
+                del self.onbellek[k]
+            if silinecek:
+                self._kayit_bekliyor = True
+        if silinecek:
+            print(f"Onbellek       : isim iceren {len(silinecek)} eski ceviri yenilenecek")
+        ISIM_TEMIZLIK.write_text(json.dumps(sorted(yapilan | yeni), ensure_ascii=False), encoding="utf-8")
+
+    def _isaretle(self, metin):
+        """DeepL'e gidecek metinde isimleri <x>..</x> icine alir (DeepL bunlara dokunmaz)."""
+        import html
+
+        metin = html.escape(metin, quote=False)
+        if self._isim_desen:
+            metin = self._isim_desen.sub(r"<x>\1</x>", metin)
+        return metin
+
+    @staticmethod
+    def _isaret_kaldir(metin):
+        import html
+
+        return html.unescape(re.sub(r"</?x>", "", metin))
+
+    def isim_mi(self, metin):
+        """Yazinin tamami listedeki bir isim mi? (harfe duyarli: logodaki "CONNECT" evet,
+        menudeki "Connect" hayir). Isimse DeepL'e gonderilmez, oldugu gibi kalir."""
+        return bool(self._isim_desen and self._isim_desen.fullmatch(metin.strip(" .,!?:;'\"")))
+
+    # ----------------------------------------------------------------------------
     def bul(self, anahtar):
         """Once sozluk (elle duzeltmeler), sonra onbellek (birebir ya da OCR farki kadar benzer)."""
         if anahtar in self.sozluk:
@@ -125,14 +194,16 @@ class Cevirmen:
         elif self.tur == "deepl":
             try:
                 ek = {"context": "Video game screen text. " + baglam} if baglam else {}
-                yanit = self._t.translate_text(ingilizce, source_lang="EN", target_lang="TR", **ek)
+                yanit = self._t.translate_text([self._isaretle(m) for m in ingilizce],
+                                               source_lang="EN", target_lang="TR",
+                                               tag_handling="xml", ignore_tags=["x"], **ek)
             except self._deepl.QuotaExceededException:
                 print("!! DeepL aylik kotasi doldu.")
                 return {}
             except self._deepl.DeepLException as e:
                 print(f"!! DeepL hatasi: {e}")
                 return {}
-            sonuc = [r.text for r in yanit]
+            sonuc = [self._isaret_kaldir(r.text) for r in yanit]
         else:
             try:
                 sonuc = self._t.translate_batch(ingilizce)
@@ -172,6 +243,11 @@ CEVRILMEZ = re.compile(r"^[\d\s$€£%.,:;/+\-x()#]*$")  # sayi, para, saat vb.
 
 def anahtar_yap(metin):
     return re.sub(r"\s+", " ", metin.lower()).strip(" .,!?-:;'\"")
+
+
+def _sade(metin):
+    """Isim karsilastirmasi icin: kucuk harf, bosluk ve noktalama yok ("A Way Out" == "awayout")."""
+    return re.sub(r"[\W_]+", "", metin.lower())
 
 
 def yazilari_bul(ocr, kare, en_dusuk_guven=0.6):
@@ -224,21 +300,71 @@ def _hex(bgr):
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def _buyuk_harf(metin):
+    harfler = [c for c in metin if c.isalpha()]
+    return len(harfler) >= 2 and sum(c.isupper() for c in harfler) >= 0.8 * len(harfler)
+
+
+def _harf_genisligi(s):
+    return s["w"] / max(len(s["metin"].replace(" ", "")) + 0.5 * s["metin"].count(" "), 1)
+
+
+def yan_yana_birlestir(satirlar):
+    """Ayni satirda yan yana duran parcalari tek satir yapar. Oyunlar cumlenin icine renkli
+    kelime ve tus simgesi koyar ("CROUCH (O) to become less visible and HIDE in"); OCR bunu
+    parca parca okur, parcalar ayri cevrilince anlamsiz olur. Menu sekmeleri (Map / Quests)
+    de yan yana durur ama tek kelimedir; cumle parcasi ya uzundur ya kucuk harfle baslar."""
+    satirlar = sorted(satirlar, key=lambda s: s["x"])
+    sonuc = []
+    for s in satirlar:
+        for t in sonuc:
+            h = min(s["h"], t["h"])
+            ayni_hiza = abs((s["y"] + s["h"] / 2) - (t["y"] + t["h"] / 2)) < 0.35 * h
+            bosluk = s["x"] - (t["x"] + t["w"])
+            cumle = (len(t["metin"].split()) >= 4 or len(s["metin"].split()) >= 4
+                     or s["metin"][:1].islower())
+            if ayni_hiza and -0.5 * h < bosluk < 2.2 * h and cumle and 0.7 < s["h"] / max(t["h"], 1) < 1.43:
+                parcalar = t.setdefault("_parcalar", [dict(t)]) + [s]
+                x1, y1 = min(p["x"] for p in parcalar), min(p["y"] for p in parcalar)
+                x2 = max(p["x"] + p["w"] for p in parcalar)
+                y2 = max(p["y"] + p["h"] for p in parcalar)
+                en_uzun = max(parcalar, key=lambda p: len(p["metin"]))  # rengi asil metinden al
+                t.update(x=x1, y=y1, w=x2 - x1, h=y2 - y1, metin=" ".join(p["metin"] for p in parcalar),
+                         renk=en_uzun["renk"], zemin=en_uzun["zemin"], _parcalar=parcalar)
+                break
+        else:
+            sonuc.append(dict(s))
+    for s in sonuc:
+        s.pop("_parcalar", None)
+    return sonuc
+
+
 def bloklara_birlestir(satirlar):
     """Alt alta duran ve ayni hizadaki satirlari (iki satirlik altyazi gibi) birlestirir."""
-    satirlar = sorted(satirlar, key=lambda s: (s["y"], s["x"]))
+    satirlar = sorted(yan_yana_birlestir(satirlar), key=lambda s: (s["y"], s["x"]))
     bloklar = []
     for s in satirlar:
         for b in bloklar:
             son = b["son"]
             bosluk = s["y"] - (son["y"] + son["h"])
             ust_uste = min(son["x"] + son["w"], s["x"] + s["w"]) - max(son["x"], s["x"])
-            benzer_boy = 0.7 < s["h"] / max(son["h"], 1) < 1.4
+            # Ayni paragrafin satirlari ayni yazi boyutundadir. Kutu yuksekligi "g,y,p" gibi
+            # harflerle biraz oynar; harf basina genislik ise yazi boyunu daha iyi gosterir.
+            # Buyuk baslik + kucuk alt baslik ("Continue - A Way Out" / "Select Character") ayri kalir.
+            benzer_boy = (0.77 < s["h"] / max(son["h"], 1) < 1.3
+                          and 0.7 < _harf_genisligi(s) / _harf_genisligi(son) < 1.43)
             # farkli renkteki satirlar (sari baslik + beyaz metin, secili menu ogesi) ayri kalir
             ayni_renk = _renk_farki(s["renk"], son["renk"]) < 80
             # Paragraf satirlari sik durur (bosluk < ~yarim satir); menu ogeleri daha seyrek
+            # Menu ogeleri (Play Local / Play Online / Options) de sik dizilir ama her biri
+            # kisa ve tek basinadir; iki kisa satir paragraf degil, ayri ogedir.
+            # Alt satir kucuk harfle basliyorsa ("What are you / doing here?") cumlenin devamidir.
+            menu = (len(son["metin"].split()) <= 3 and len(s["metin"].split()) <= 3
+                    and not s["metin"][:1].islower())
+            # Konusan kisinin adi ("ALEXIOS") altyazinin ustunde BUYUK harfle durur: ayri kalir
+            konusan = _buyuk_harf(son["metin"]) and not _buyuk_harf(s["metin"])
             if (-0.3 * s["h"] < bosluk < 0.45 * s["h"] and ust_uste > 0.3 * min(s["w"], son["w"])
-                    and benzer_boy and ayni_renk):
+                    and benzer_boy and ayni_renk and not menu and not konusan):
                 b["satirlar"].append(s)
                 b["son"] = s
                 break
@@ -483,7 +609,7 @@ class Takipci:
             o.setdefault("iz", []).append((t, b["x"], b["y"]))
             del o["iz"][:-12]
             gorulen.add(o["id"])
-            tr = self.cevirmen.bul(b["anahtar"])
+            tr = b["metin"] if self.cevirmen.isim_mi(b["metin"]) else self.cevirmen.bul(b["anahtar"])
             if tr is not None:
                 o["tr"] = tr
             elif o["tr"] is None:
@@ -508,17 +634,29 @@ class Takipci:
 def ogelere_cevir(ogeler, gen, yuk):
     """Piksel kutularini 0-1 arasina cevirir; Ingilizceyi tam ortmek icin kutuyu biraz buyutur."""
     cikti = []
+    aktif = [o["blok"] for o in ogeler if o["bitis"] is None]
     for o in ogeler:
         b = o["blok"]
         pay = 0.25 * b["satir_boyu"]
+        # Hemen ustte/altta baska yazi varsa (altyazinin ustundeki "MARKOS") pay aradaki
+        # boslugun yarisini gecmesin; yoksa kutu komsu yaziyi yarim kapatir
+        ust = alt = pay
+        for k in aktif:
+            if k is b or min(k["x"] + k["w"], b["x"] + b["w"]) <= max(k["x"], b["x"]):
+                continue
+            if k["y"] + k["h"] <= b["y"] + 2:
+                ust = min(ust, max(1.0, (b["y"] - (k["y"] + k["h"])) / 2))
+            elif k["y"] >= b["y"] + b["h"] - 2:
+                alt = min(alt, max(1.0, (k["y"] - (b["y"] + b["h"])) / 2))
         cikti.append({
             "id": o["id"],
-            "x": (b["x"] - pay) / gen, "y": (b["y"] - pay) / yuk,
-            "w": (b["w"] + 2 * pay) / gen, "h": (b["h"] + 2 * pay) / yuk,
+            "x": (b["x"] - pay) / gen, "y": (b["y"] - ust) / yuk,
+            "w": (b["w"] + 2 * pay) / gen, "h": (b["h"] + ust + alt) / yuk,
+            "kenar": [ust < pay, alt < pay],
             "satir": b["satir_boyu"] / yuk, "satir_sayisi": b["satir_sayisi"],
             "renk": _hex(b["renk"]), "zemin": _hex(b["zemin"]),
             "tr": o["tr"] or "", "en": b["metin"],
-            "iz": [[int(t * 1000), (x - pay) / gen, (y - pay) / yuk] for t, x, y in o.get("iz", [])],
+            "iz": [[int(t * 1000), (x - pay) / gen, (y - ust) / yuk] for t, x, y in o.get("iz", [])],
             "basla": int(o["basla"] * 1000),
             "bitis": int(o["bitis"] * 1000) if o["bitis"] is not None else None,
         })
@@ -533,10 +671,10 @@ def tek_resim(yol, ocr, cevirmen):
     bloklar = bloklara_birlestir(yazilari_bul(ocr, kare))
     print(f"{len(bloklar)} yazi bloku bulundu ({time.time() - t:.2f} sn):\n")
     baglam = " | ".join(b["metin"] for b in bloklar)[:2000]
-    ceviri = cevirmen.cevir({b["anahtar"]: b["metin"] for b in bloklar if cevirmen.bul(b["anahtar"]) is None},
-                            baglam)
+    ceviri = cevirmen.cevir({b["anahtar"]: b["metin"] for b in bloklar
+                             if not cevirmen.isim_mi(b["metin"]) and cevirmen.bul(b["anahtar"]) is None}, baglam)
     for b in bloklar:
-        tr = ceviri.get(b["anahtar"]) or cevirmen.bul(b["anahtar"])
+        tr = b["metin"] if cevirmen.isim_mi(b["metin"]) else ceviri.get(b["anahtar"]) or cevirmen.bul(b["anahtar"])
         print(f"  ({b['x']:.0f},{b['y']:.0f}) {b['metin']!r} -> {tr!r}")
     cevirmen.kaydet()
 

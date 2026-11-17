@@ -59,5 +59,9 @@ Faydalı seçenekler (`altyazi.py`):
 - [x] Capture card: UGREEN 25773 (OBS'te MJPEG 1080p60 seçili olmalı; YUY2 siyah ekran verir)
 - [x] Yazı rengi/zemini oyundan ölçülüyor, başlıklar ayrı, kayan yazılar takip ediliyor
 - [x] `sozluk.json`: DeepL'in yanlış çevirdiklerini elle düzeltme
+- [x] `isimler.txt`: çevrilmeyecek isimler (oyun/yer/karakter adları). Büyük/küçük harfe
+      duyarlı: "A Way Out" korunur, cümle içindeki "a way out" çevrilir. Elle doldurulur
+      (otomatik öğrenme OCR hatalarını da isim sandığı için kaldırıldı).
+- [x] Büyük başlık + küçük alt başlık, menü öğeleri ve konuşan kişinin adı ("ALEXIOS") ayrı kutularda
 - [ ] GTA argosu için sözlük (ör. "bricks" → uyuşturucu paketi)
 - [ ] Sanal Kamera numarasını otomatik bulma
