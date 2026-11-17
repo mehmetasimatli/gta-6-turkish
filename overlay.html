@@ -6,7 +6,7 @@
 <style>
   /* OBS Tarayici Kaynagi: 1920x1080, oyun goruntusunun ustunde.
      Adres cubugu ayarlari:
-       ?gecikme=1500 -> OBS'teki goruntu gecikmesi (ms); obs_kurulum.py ile ayni olmali
+       ?gecikme=2500 -> OBS'teki goruntu gecikmesi (ms); obs_kurulum.py ile ayni olmali
        ?test=1       -> ornek yazilar (konum/boyut ayarlamak icin)
        ?font=Arial   -> yazi tipi (varsayilan Bahnschrift: cogu oyun arayuzune yakin, Windows'ta hazir)
      Renkler: her yazinin rengi ve arkasindaki zemin rengi oyundan olculur (altyazi.py). */
@@ -30,7 +30,7 @@
 <script>
   const p = new URLSearchParams(location.search);
   if (p.get("font")) document.documentElement.style.setProperty("--font", JSON.stringify(p.get("font")));
-  const GECIKME = parseInt(p.get("gecikme") ?? "1500");
+  const GECIKME = parseInt(p.get("gecikme") ?? "2500");
   const port = p.get("port") || "8765";
 
   const ogeler = new Map();   // id -> veri (programdan gelen son hali)

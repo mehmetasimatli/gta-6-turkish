@@ -12,11 +12,11 @@ PS5 ─► Capture card ─► OBS "oyun" kaynağı
                           ├─► Sanal Kamera (gecikmesiz) ─► altyazi.py: ekrandaki yazıları okur (RapidOCR)
                           │                                   └─► DeepL ile çevirir (önbellekli)
                           │
-                          └─► "Oyun Gecikmeli" sahnesi (1,5 sn gecikmeli) ─► yayın
+                          └─► "Oyun Gecikmeli" sahnesi (2,5 sn gecikmeli) ─► yayın
                                    + "ceviri" tarayıcı kaynağı (http://localhost:8765) üstte
 ```
 
-Yayın görüntüsü 1,5 sn geride olduğu için program her yazının çevirisini izleyici
+Yayın görüntüsü 2,5 sn geride olduğu için program her yazının çevirisini izleyici
 o yazıyı görmeden hazırlar. Her yazının başlangıç/bitiş anı tutulur; sayfa Türkçeyi
 tam o aralıkta gösterir. Çeviri henüz gelmediyse boş siyah kutu İngilizceyi kapatır.
 

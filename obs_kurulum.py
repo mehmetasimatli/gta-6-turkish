@@ -8,7 +8,7 @@ OBS'i ceviri icin hazirlar (bir kez calistirmak yeterli, tekrar calistirmak zara
 - Oyunun sesini de ayni miktarda geciktirir (goruntuyle uyumlu kalsin diye).
 
 Kullanim:
-    python obs_kurulum.py                       # varsayilanlar: oyun / Masaustu Ses / 1500 ms
+    python obs_kurulum.py                       # varsayilanlar: oyun / Masaustu Ses / 2500 ms
     python obs_kurulum.py --oyun "Capture Card" --ses "Capture Card" --gecikme 1000
 """
 import argparse
@@ -27,7 +27,7 @@ def main():
     p.add_argument("--oyun", default="oyun", help="oyun goruntusu kaynagi")
     p.add_argument("--ses", default="Masaüstü Ses", help="oyun sesinin geldigi kaynak")
     p.add_argument("--ceviri", default="ceviri", help="ceviri tarayici kaynagi")
-    p.add_argument("--gecikme", type=int, default=1500, help="ms")
+    p.add_argument("--gecikme", type=int, default=2500, help="ms (canlida OCR okumasi 1.6 sn surebiliyor)")
     a = p.parse_args()
 
     env_oku()
