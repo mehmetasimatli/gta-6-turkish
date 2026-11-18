@@ -166,6 +166,13 @@
         cift.push([id, d, d.getBoundingClientRect()]);
       }
     }
+    // cevirisi ayni kaldigi icin kutusu olmayan yazilar ("MARKOS", "ALEXIOS") da engeldir:
+    // Turkce satir konusanin adinin ustune binmesin
+    for (const [id, o] of ogeler) {
+      if (kutular.has(id) || o.basla > sanal || (o.bitis !== null && sanal >= o.bitis)) continue;
+      const [x, y] = konum(o, sanal);
+      engel.push({ id, l: x * W, t: y * H, r: (x + o.w) * W, b: (y + o.h) * H });
+    }
     cift.sort((a, b) => b[2].bottom - a[2].bottom);    // en alttakinden basla
     const carpan = (id, r, k) => engel.find((e) => e.id !== id && r.left < e.r && r.right > e.l
                                                && r.top - k < e.b && r.bottom - k > e.t);
@@ -174,7 +181,7 @@
       if (carpan(id, r, 0)) {
         // once kendi Ingilizcesinin hemen altini dene (Turkce kendi satirinin yaninda kalsin)
         const ben = engel.find((e) => e.id === id);
-        const alt = r.top - (ben.b + 4);
+        const alt = ben ? r.top - (ben.b + 4) : 0;
         if (ben && r.bottom - alt < H && !carpan(id, r, alt)) k = alt;
         else for (let deneme = 0; deneme < 8; deneme++) {   // olmazsa yukari kaydir
           const e = carpan(id, r, k);

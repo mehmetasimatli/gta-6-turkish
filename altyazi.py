@@ -378,8 +378,17 @@ def bloklara_birlestir(satirlar):
                     and not s["metin"][:1].islower())
             # Konusan kisinin adi ("ALEXIOS") altyazinin ustunde BUYUK harfle durur: ayri kalir
             konusan = _buyuk_harf(son["metin"]) and not _buyuk_harf(s["metin"])
+            # Kucuk harfle baslayan kisa son satir ("reward!", "keep.") cumlenin devamidir; tek
+            # kelimede kutu yuksekligi/harf genisligi cok oynar, boy kontrolunu gevset.
+            # Kisa satirin rengi de guvenilir olculemiyor (arka plan karisiyor); ortalari ya da sol
+            # kenarlari hizaliysa rengi de sayma.
+            hizali = min(abs(s["x"] - son["x"]),
+                         abs(s["x"] + s["w"] / 2 - son["x"] - son["w"] / 2)) < 0.5 * son["h"]
+            devam = (s["metin"][:1].islower() and not _buyuk_harf(son["metin"]) and hizali
+                     and 0.6 < s["h"] / max(son["h"], 1) < 1.5)
             if (-0.3 * s["h"] < bosluk < 0.45 * s["h"] and ust_uste > 0.3 * min(s["w"], son["w"])
-                    and benzer_boy and ayni_renk and not menu and not konusan):
+                    and (benzer_boy or devam) and (ayni_renk or devam) and (devam or not menu)
+                    and not konusan):
                 b["satirlar"].append(s)
                 b["son"] = s
                 break
@@ -706,7 +715,12 @@ def ogelere_cevir(ogeler, gen, yuk):
     # bir kez gorulup kaybolan ya da surekli yana kayan yazi (dunyadaki tabela, OCR copu) gonderilmez.
     # Yayin gecikmeli oldugu icin bu bekleme Ingilizceyi gostermez: kutu yine yazinin
     # ilk goruldugu andan itibaren cizilir.
-    ogeler = [o for o in ogeler if o.get("sabit", 2) >= 2]
+    # Istisna: seritte ekranin tam ortasina hizali yazi altyazidir (dunyadaki yazi tam ortada
+    # nadiren durur); onu ilk okumada gondermek ~0.3 sn kazandirir.
+    def _altyazi_mi(o):
+        b = o["blok"]
+        return o.get("bolge") == "serit" and abs(b["x"] + b["w"] / 2 - gen / 2) < 0.02 * gen
+    ogeler = [o for o in ogeler if o.get("sabit", 2) >= 2 or (o.get("sabit", 0) >= 1 and _altyazi_mi(o))]
     aktif = [o["blok"] for o in ogeler if o["bitis"] is None]
     for o in ogeler:
         b = o["blok"]
