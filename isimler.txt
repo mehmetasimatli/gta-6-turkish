@@ -52,3 +52,19 @@ CONNECT
 CLUB
 ALEXIOS
 KASSANDRA
+
+# GTA 6 dunyasindaki yazilar (tisort, tabela, uyari levhasi): ceviri kutusu cikmasin.
+# Sadece BUYUK harfli halleri; menudeki ya da cumle icindeki ayni kelime yine cevrilir.
+REEL
+PERFORMANCE FISHING
+REEL PERFORMANCE FISHING
+HOT FOOD
+ISLAND DREAMS
+BARBER SHOP
+CAUTION
+MIND YOUR STEP
+CAUTION MIND YOUR STEP
+VAPES
+COFFEE
+OPEN
+PANIC

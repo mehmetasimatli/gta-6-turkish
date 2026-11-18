@@ -650,13 +650,22 @@ class Takipci:
                 self._sayac += 1
                 basla = (onceki_t if onceki_t is not None else t) - self.PAY
                 o = {"id": f"{self._oturum}-{self._sayac}", "basla": basla, "bitis": None,
-                     "tr": None, "bolge": bolge}
+                     "tr": None, "bolge": bolge, "sabit": 0}
                 self.ogeler[o["id"]] = o
                 if bolge == "tam" and serit_y is not None and b["y"] + b["h"] > serit_y:
                     # serit sinirina tasan yeni yazi: seridin ayni yerdeki yarim okumasi biter
                     for k in self.ogeler.values():
                         if k["bolge"] == "serit" and k["bitis"] is None and _kesisir(k["blok"], b):
                             k["bitis"] = t
+            # Dunyadaki yazilar (tisort, tabela, araba plakasi) kamera dondukce ekranda yana kayar;
+            # oyun arayuzu ve altyazi yerinde durur. Yazi ayni hizada (sol, orta ya da sag kenari
+            # ~12 px icinde) tekrar gorulurse "sabit" sayilir. Yukari-asagi kayan jenerik de sabit
+            # sayilir (x degismez). Ekrana sadece en az 2 kez sabit gorulen yazilar konur.
+            onceki = o.get("blok")
+            if onceki is None or min(abs(onceki["x"] - b["x"]),
+                                     abs(onceki["x"] + onceki["w"] - b["x"] - b["w"]),
+                                     abs(onceki["x"] + onceki["w"] / 2 - b["x"] - b["w"] / 2)) < 12:
+                o["sabit"] += 1
             o.update(blok=b, kayip=0, ilk_kayip=None)
             # konum gecmisi: sayfa kayan yazilarin aradaki konumunu buradan hesaplar
             o.setdefault("iz", []).append((t, b["x"], b["y"]))
@@ -694,6 +703,10 @@ def _kesisir(a, b):
 def ogelere_cevir(ogeler, gen, yuk):
     """Piksel kutularini 0-1 arasina cevirir; Ingilizceyi tam ortmek icin kutuyu biraz buyutur."""
     cikti = []
+    # bir kez gorulup kaybolan ya da surekli yana kayan yazi (dunyadaki tabela, OCR copu) gonderilmez.
+    # Yayin gecikmeli oldugu icin bu bekleme Ingilizceyi gostermez: kutu yine yazinin
+    # ilk goruldugu andan itibaren cizilir.
+    ogeler = [o for o in ogeler if o.get("sabit", 2) >= 2]
     aktif = [o["blok"] for o in ogeler if o["bitis"] is None]
     for o in ogeler:
         b = o["blok"]
