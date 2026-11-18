@@ -9,6 +9,14 @@
        ?gecikme=2500 -> OBS'teki goruntu gecikmesi (ms); obs_kurulum.py ile ayni olmali
        ?test=1       -> ornek yazilar (konum/boyut ayarlamak icin)
        ?font=Arial   -> yazi tipi (varsayilan Bahnschrift: cogu oyun arayuzune yakin, Windows'ta hazir)
+       ?altyazi=oyun -> diyalog altyazilari da oyundan olculen renklerle (eski hal)
+       ?altyazi=ort  -> diyalog altyazisinda Ingilizceyi siyah kutuyla ortup Turkceyi yerine yaz
+     Varsayilan (cift altyazi): oyunun Ingilizce altyazisi gorunur kalir, Turkcesi sari
+     yaziyla hemen ustune eklenir (Kick'te Rendegarr/CanXFut gibi). Ortme olmadigi icin
+     kutu kaysa ya da ceviri gec gelse bile Ingilizce "sizmaz", ekranda garip kutu kalmaz.
+     Diyalog altyazilari (ekranin alt-ortasi) varsayilan olarak siyah, yuvarlak kenarli
+     yari saydam kutuda beyaz yazi: 3D sahnenin ustunde duz renkli kutu garip duruyordu;
+     Kick'teki diger Turkce altyazili GTA yayinlari da bu sade stili kullaniyor.
      Renkler: her yazinin rengi ve arkasindaki zemin rengi oyundan olculur (altyazi.py). */
   html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
   .oge {
@@ -24,6 +32,18 @@
     text-shadow: 0 0 2px rgba(0, 0, 0, 0.55); overflow-wrap: normal; word-break: normal;
   }
   .ortali { transform: translateX(-50%); justify-content: center; text-align: center; }
+  .diyalog {
+    --zemin: rgba(0, 0, 0, 0.93) !important; --renk: #fff !important;
+    border-radius: 0.3em; padding: 0.12em 0.55em;
+    box-shadow: 0 0 0.25em 0.1em rgba(0, 0, 0, 0.45);
+    text-shadow: none; clip-path: none !important;
+  }
+  /* cift altyazi: Ingilizcenin hemen ustunde, sari, daha seffaf zemin */
+  .diyalog.cift {
+    --zemin: rgba(0, 0, 0, 0.55) !important; --renk: #ffd84a !important;
+    font-weight: 600; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+    transform: translate(-50%, calc(-100% - 0.15em));
+  }
 </style>
 </head>
 <body>
@@ -31,6 +51,8 @@
   const p = new URLSearchParams(location.search);
   if (p.get("font")) document.documentElement.style.setProperty("--font", JSON.stringify(p.get("font")));
   const GECIKME = parseInt(p.get("gecikme") ?? "2500");
+  const DIYALOG_STILI = p.get("altyazi") !== "oyun";
+  const CIFT = !["oyun", "ort"].includes(p.get("altyazi"));
   const port = p.get("port") || "8765";
 
   const ogeler = new Map();   // id -> veri (programdan gelen son hali)
@@ -90,7 +112,23 @@
     const altyazi = Math.abs(merkez - 0.5) < 0.06;    // ekranin ortasi: altyazi
     d._altyazi = altyazi;
     d.classList.toggle("ortali", altyazi);
+    // ekranin alt kismindaki ortali yazi = konusma altyazisi -> sabit siyah kutu stili
+    d.classList.toggle("diyalog", DIYALOG_STILI && altyazi && o.y > 0.6);
+    const cift = CIFT && d.classList.contains("diyalog");
+    d.classList.toggle("cift", cift);
+    d.style.visibility = "";
     d.style.left = ((altyazi ? merkez : o.x) * 100) + "vw";
+    // cift altyazida kutu yazinin kendi genisliginde (sola dayali dar bir sutuna sikismasin)
+    d.style.width = cift ? "max-content" : "";
+    if (cift) {
+      // Ingilizceyi ortmuyoruz: kutu orijinal boyuta zorlanmaz, yazi sabit boyda (2 satira
+      // kadar sarar). Ceviri henuz gelmediyse hic gosterme: Ingilizce zaten okunuyor.
+      d.style.minHeight = ""; d.style.minWidth = "";
+      d.style.maxWidth = "80vw";
+      d.style.fontSize = (Math.min(o.satir, 0.045) * 0.75 * innerHeight * 1.1) + "px";
+      if (!o.tr) d.style.visibility = "hidden";
+      return;
+    }
     d.style.minWidth = (o.w * 100) + "vw";
     // Turkce genelde daha uzun: once orijinal genislikte kalip yaziyi kucult,
     // sigmazsa (altyazida) yana, digerlerinde biraz asagi uzamasina izin ver

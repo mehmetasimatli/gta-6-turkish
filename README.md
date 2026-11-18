@@ -63,5 +63,9 @@ Faydalı seçenekler (`altyazi.py`):
       duyarlı: "A Way Out" korunur, cümle içindeki "a way out" çevrilir. Elle doldurulur
       (otomatik öğrenme OCR hatalarını da isim sandığı için kaldırıldı).
 - [x] Büyük başlık + küçük alt başlık, menü öğeleri ve konuşan kişinin adı ("ALEXIOS") ayrı kutularda
+- [x] Çift altyazı (varsayılan): oyunun İngilizce altyazısı kalır, Türkçesi sarı yazıyla hemen
+      üstünde. `?altyazi=ort` → İngilizceyi siyah kutuyla örter, `?altyazi=oyun` → eski renk ölçümlü hal
+- [x] `sozluk.json`'da GTA 6 arayüz kelimeleri (Turn Left, View on map, Drink...), BÜYÜK harfli
+      yazının çevirisi de büyük harf; DeepL'e GTA bağlamı + samimi dil
 - [ ] GTA argosu için sözlük (ör. "bricks" → uyuşturucu paketi)
 - [ ] Sanal Kamera numarasını otomatik bulma

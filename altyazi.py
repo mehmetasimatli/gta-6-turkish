@@ -31,6 +31,8 @@ KLASOR = Path(__file__).resolve().parent
 ONBELLEK = KLASOR / "ceviri_onbellek.json"
 SOZLUK = KLASOR / "sozluk.json"
 ISIMLER = KLASOR / "isimler.txt"  # cevrilmeyecek isimler (oyun, yer, karakter adlari)
+BAGLAM_ON = ("Video game screen text from Grand Theft Auto VI (crime action game set in Vice City, "
+             "Leonida). Dialogue is casual street talk; translate it informally and naturally. ")
 ISIM_TEMIZLIK = KLASOR / "ceviri_onbellek_isimler.json"  # onbellegi hangi isimler icin temizledik
 
 
@@ -193,10 +195,13 @@ class Cevirmen:
             sonuc = [f"[TR] {m}" for m in ingilizce]
         elif self.tur == "deepl":
             try:
-                ek = {"context": "Video game screen text. " + baglam} if baglam else {}
+                # baglam: oyunun turu + ekrandaki diger yazilar. Diyaloglar sokak agzi; kisa ve
+                # samimi ceviri ister ("dostum", "abi"), resmi "siz" degil
+                ek = {"context": BAGLAM_ON + baglam} if baglam else {}
                 yanit = self._t.translate_text([self._isaretle(m) for m in ingilizce],
                                                source_lang="EN", target_lang="TR",
-                                               tag_handling="xml", ignore_tags=["x"], **ek)
+                                               tag_handling="xml", ignore_tags=["x"],
+                                               formality="prefer_less", **ek)
             except self._deepl.QuotaExceededException:
                 print("!! DeepL aylik kotasi doldu.")
                 return {}
@@ -303,6 +308,14 @@ def _hex(bgr):
 def _buyuk_harf(metin):
     harfler = [c for c in metin if c.isalpha()]
     return len(harfler) >= 2 and sum(c.isupper() for c in harfler) >= 0.8 * len(harfler)
+
+
+def harf_uydur(en, tr):
+    """Ingilizce yazi BUYUK harfliyse Turkcesi de oyle olsun ("VIEW ON MAP" -> "HARİTADA GÖR").
+    Turkce kurali: i -> İ (Python'un upper()'i "i"yi "I" yapar)."""
+    if tr and _buyuk_harf(en) and not _buyuk_harf(tr):
+        return tr.replace("i", "İ").upper()
+    return tr
 
 
 def _harf_genisligi(s):
@@ -611,7 +624,7 @@ class Takipci:
             gorulen.add(o["id"])
             tr = b["metin"] if self.cevirmen.isim_mi(b["metin"]) else self.cevirmen.bul(b["anahtar"])
             if tr is not None:
-                o["tr"] = tr
+                o["tr"] = harf_uydur(b["metin"], tr)
             elif o["tr"] is None:
                 self.cevirmen.iste({b["anahtar"]: b["metin"]}, baglam)
 
@@ -675,6 +688,7 @@ def tek_resim(yol, ocr, cevirmen):
                              if not cevirmen.isim_mi(b["metin"]) and cevirmen.bul(b["anahtar"]) is None}, baglam)
     for b in bloklar:
         tr = b["metin"] if cevirmen.isim_mi(b["metin"]) else ceviri.get(b["anahtar"]) or cevirmen.bul(b["anahtar"])
+        tr = harf_uydur(b["metin"], tr)
         print(f"  ({b['x']:.0f},{b['y']:.0f}) {b['metin']!r} -> {tr!r}")
     cevirmen.kaydet()
 
