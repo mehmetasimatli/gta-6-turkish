@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Basliyor</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #111111; }
+  /* Kick sohbeti sagda (x 1500+); afis 1100 px genislikte ortada, sohbete degmiyor */
+  .kutu { position: absolute; left: 0; width: 1920px; top: 0; height: 1080px;
+          display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  img { width: 1050px; display: block; }
+  .yazi { margin-top: 50px; padding-left: 6px; font: 600 44px "Bahnschrift", sans-serif; color: #ffffff; letter-spacing: 6px; }
+  .sayac { font: 700 150px "Bahnschrift", sans-serif; color: #fff13d; line-height: 1;
+           font-variant-numeric: tabular-nums; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="kutu">
+    <img src="afis.png" alt="">
+    <div class="yazi" id="yazi">YAYIN BAŞLIYOR</div>
+    <div class="sayac" id="sayac">5:00</div>
+  </div>
+<script>
+  // ?dk=5 ile sure degisir. Sayfa OBS'te sahne her acildiginda yeniden yuklenir -> sayac bastan baslar.
+  const dk = Number(new URLSearchParams(location.search).get("dk")) || 5;
+  const bitis = Date.now() + dk * 60000;
+  const sayac = document.getElementById("sayac"), yazi = document.getElementById("yazi");
+  function guncelle() {
+    const kalan = Math.max(0, Math.ceil((bitis - Date.now()) / 1000));
+    sayac.textContent = `${Math.floor(kalan / 60)}:${String(kalan % 60).padStart(2, "0")}`;
+    if (kalan === 0) { yazi.textContent = "BAŞLIYORUZ!"; sayac.textContent = "0:00"; return; }
+    setTimeout(guncelle, 250);
+  }
+  guncelle();
+</script>
+</body>
+</html>

@@ -150,6 +150,21 @@
   // Cift altyazida Turkce satir Ingilizcenin ustune konur. GTA'da gorev yazisi ("Go to the
   // diving spot") ile konusma altyazisi alt alta cikabiliyor: alttakinin Turkcesi ustteki
   // Ingilizcenin ya da baska bir kutunun ustune binmesin diye cakisirsa yukari kaydirilir.
+  // Kamera gibi oyunun ustunde duran seylerin yeri: oralara Turkce kutu cizilmez
+  // (o yazi zaten kameranin arkasinda kalmis, izleyici Ingilizcesini de gormuyor).
+  let engeller = [], engelAnahtar = "";
+  function engellerAyarla(liste) {
+    const anahtar = JSON.stringify(liste) + innerWidth + "x" + innerHeight;
+    if (anahtar === engelAnahtar) return;
+    engelAnahtar = anahtar;
+    engeller = liste;
+    const W = innerWidth, H = innerHeight, p = 3;
+    let yol = `M0 0H${W}V${H}H0Z`;
+    for (const [x, y, w, h] of liste)
+      yol += `M${x * W - p} ${y * H - p}H${(x + w) * W + p}V${(y + h) * H + p}H${x * W - p}Z`;
+    document.body.style.clipPath = liste.length ? `path(evenodd, "${yol}")` : "";
+  }
+
   function ciftleriYerlestir(sanal) {
     const W = innerWidth, H = innerHeight;
     const engel = [], cift = [];
@@ -173,6 +188,8 @@
       const [x, y] = konum(o, sanal);
       engel.push({ id, l: x * W, t: y * H, r: (x + o.w) * W, b: (y + o.h) * H });
     }
+    for (const [x, y, w, h] of engeller)                // cift satir kameranin altina kaymasin
+      engel.push({ id: "kamera", l: x * W, t: y * H, r: (x + w) * W, b: (y + h) * H });
     cift.sort((a, b) => b[2].bottom - a[2].bottom);    // en alttakinden basla
     const carpan = (id, r, k) => engel.find((e) => e.id !== id && r.left < e.r && r.right > e.l
                                                && r.top - k < e.b && r.bottom - k > e.t);
@@ -229,7 +246,9 @@
   } else {
     new EventSource(`http://localhost:${port}/events`).onmessage = (ev) => {
       sonMesaj = Date.now();
-      for (const o of JSON.parse(ev.data).ogeler) ogeler.set(o.id, o);
+      const veri = JSON.parse(ev.data);
+      for (const o of veri.ogeler) ogeler.set(o.id, o);
+      engellerAyarla(veri.engeller || []);
     };
     requestAnimationFrame(dongu);
   }

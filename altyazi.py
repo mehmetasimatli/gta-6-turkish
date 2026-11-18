@@ -495,6 +495,57 @@ def obs_hazirla(kaynak_adi="ceviri"):
         print(f"OBS            : baglanilamadi ({type(e).__name__}). OBS acik mi, WebSocket etkin mi?")
 
 
+def _kutu(tr):
+    """OBS sahne ogesinin ekrandaki kutusu (piksel): x, y, w, h."""
+    if tr["boundsType"] != "OBS_BOUNDS_NONE":
+        w, h = tr["boundsWidth"], tr["boundsHeight"]
+    else:
+        w, h = tr["width"], tr["height"]
+    hz = tr["alignment"]   # 1 sol, 2 sag, 4 ust, 8 alt, 0 orta
+    x = tr["positionX"] - (0 if hz & 1 else w if hz & 2 else w / 2)
+    y = tr["positionY"] - (0 if hz & 4 else h if hz & 8 else h / 2)
+    return x, y, w, h
+
+
+def engel_izle(yayinci, sahne="Oyun Gecikmeli", ogeler=("Kamera",)):
+    """Kamera oyunun ustunde durur ama ceviri katmani en ustte: kameranin arkasinda kalan
+    oyun yazisinin Turkce kutusu kameranin ustune cizilmesin. Kameranin yeri/acik-kapali
+    durumu her 2 sn OBS'ten okunur (tasinirsa ya da F10 ile kapatilirsa uyar)."""
+    sifre = os.environ.get("OBS_WS_PASSWORD")
+    if not sifre:
+        return
+
+    def dongu():
+        import obsws_python as obs
+
+        c = None
+        while True:
+            try:
+                if c is None:
+                    c = obs.ReqClient(host="localhost", port=int(os.environ.get("OBS_WS_PORT", 4455)),
+                                      password=sifre, timeout=3)
+                v = c.get_video_settings()
+                gen, yuk = v.base_width, v.base_height
+                yeni = []
+                for ad in ogeler:
+                    try:
+                        i = c.get_scene_item_id(sahne, ad).scene_item_id
+                    except Exception:  # noqa: BLE001  (oge yok)
+                        continue
+                    if not c.get_scene_item_enabled(sahne, i).scene_item_enabled:
+                        continue
+                    x, y, w, h = _kutu(c.get_scene_item_transform(sahne, i).scene_item_transform)
+                    yeni.append([round(x / gen, 4), round(y / yuk, 4), round(w / gen, 4), round(h / yuk, 4)])
+                if yeni != Yayinci.engeller:
+                    Yayinci.engeller = yeni
+                    yayinci.gonder({"ogeler": yayinci._son.get("ogeler", [])})
+            except Exception:  # noqa: BLE001  (OBS kapandi vs.: sonra tekrar dene)
+                c = None
+            time.sleep(2)
+
+    threading.Thread(target=dongu, daemon=True).start()
+
+
 def kaynak_ac(tanim):
     tur, _, no = tanim.partition(":")
     no = int(no or 1)
@@ -522,7 +573,10 @@ class Yayinci:
             if q in self._dinleyiciler:
                 self._dinleyiciler.remove(q)
 
+    engeller = []   # yayinda yazinin ustunu kapatan seyler (kamera): 0-1 arasi [x, y, w, h]
+
     def gonder(self, veri):
+        veri = {**veri, "engeller": self.engeller}
         self._son = veri
         with self._kilit:
             for q in self._dinleyiciler:
@@ -798,6 +852,7 @@ def main():
     sunucu_baslat(yayinci, a.port)
     if a.kaynak.startswith("kamera"):
         obs_hazirla()
+        engel_izle(yayinci)
     kaynak = kaynak_ac(a.kaynak)
     takipci = Takipci(cevirmen)
 
