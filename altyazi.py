@@ -586,6 +586,9 @@ class Takipci:
         self.onceki_t = None
         self._oturum = int(time.time())
         self._sayac = 0
+        # son gorulen yazilar: bir sonraki cumlenin cevirisine baglam olur (konusmanin akisi,
+        # "o/onu" kimi kastediyor, ayni hitap). DeepL'de baglam kotadan dusmez.
+        self._gecmis = []
 
     def _eslestir(self, b, kullanilan):
         """Ayni yaziyi bir onceki okumada bul. Once ayni yerde arar; bulamazsa kayan yazi
@@ -609,7 +612,14 @@ class Takipci:
 
     def guncelle(self, bloklar, t):
         gorulen = set()
-        baglam = " | ".join(b["metin"] for b in bloklar)[:2000]
+        simdiki = [b["metin"] for b in bloklar]
+        onceki = [m for m in self._gecmis if m not in simdiki]
+        baglam = (" | ".join(simdiki)
+                  + (" || Previous lines: " + " | ".join(onceki) if onceki else ""))[:2000]
+        for m in simdiki:
+            if m not in self._gecmis:
+                self._gecmis.append(m)
+        del self._gecmis[:-6]
         for b in bloklar:
             o = self._eslestir(b, gorulen)
             if o is None:

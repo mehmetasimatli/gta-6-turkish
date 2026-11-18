@@ -1,7 +1,6 @@
 {
   "Sentence": "CEZA",
   "Credits": "Emeği Geçenler",
-
   "Turn Left": "Sola Dön",
   "Turn Right": "Sağa Dön",
   "Keep Left": "Soldan Devam",
@@ -34,5 +33,26 @@
   "Wasted": "ÖLDÜN",
   "Busted": "YAKALANDIN",
   "Mission Passed": "Görev Tamamlandı",
-  "Mission Failed": "Görev Başarısız"
+  "Mission Failed": "Görev Başarısız",
+  "Map": "Harita",
+  "Brief": "Özet",
+  "Progress": "İlerleme",
+  "Jason & Lucia": "Jason & Lucia",
+  "Game": "Oyun",
+  "Store": "Mağaza",
+  "Help": "Yardım",
+  "Photo Studio": "Fotoğraf Stüdyosu",
+  "Select": "Seç",
+  "Back": "Geri",
+  "Exit": "Çıkış",
+  "Add marker": "İşaret ekle",
+  "Zoom": "Yakınlaştır",
+  "Legend": "Gösterge",
+  "Set waypoint": "Hedef koy",
+  "Remove waypoint": "Hedefi kaldır",
+  "Settings": "Ayarlar",
+  "Resume": "Devam et",
+  "Quit Game": "Oyundan çık",
+  "Online": "Çevrim içi",
+  "Story Mode": "Hikâye Modu"
 }
