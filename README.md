@@ -67,5 +67,8 @@ Faydalı seçenekler (`altyazi.py`):
       üstünde. `?altyazi=ort` → İngilizceyi siyah kutuyla örter, `?altyazi=oyun` → eski renk ölçümlü hal
 - [x] `sozluk.json`'da GTA 6 arayüz kelimeleri (Turn Left, View on map, Drink...), BÜYÜK harfli
       yazının çevirisi de büyük harf; DeepL'e GTA bağlamı + samimi dil
+- [x] Altyazı şeridi (ekranın alt %28'i) ayrı bir iş parçacığında ~0,2 sn'de bir okunur;
+      ekranın geri kalanı paralel. Testte çevirinin hazır olma süresi ort. 0,59 → 0,33 sn,
+      en kötü 1,25 → 0,70 sn. Kapatmak için `--serit 0`
 - [ ] GTA argosu için sözlük (ör. "bricks" → uyuşturucu paketi)
 - [ ] Sanal Kamera numarasını otomatik bulma

@@ -181,6 +181,8 @@ class Cevirmen:
             metinler, baglam = self._kuyruk.get()
             try:
                 self.cevir(metinler, baglam)
+            except Exception as e:  # noqa: BLE001 - tek bir hata ceviriyi tumden durdurmasin
+                print(f"!! ceviri hatasi: {e!r}"[:200])
             finally:
                 self._bekleyen.difference_update(metinler)
 
@@ -236,10 +238,10 @@ class Cevirmen:
 # --------------------------------------------------------------------------- #
 # Yazi okuma (OCR) ve satirlari bloklara birlestirme
 # --------------------------------------------------------------------------- #
-def ocr_yukle():
+def ocr_yukle(**ayar):
     from rapidocr_onnxruntime import RapidOCR
 
-    return RapidOCR()
+    return RapidOCR(**ayar)
 
 
 HARF = re.compile(r"[A-Za-z]")
@@ -406,6 +408,9 @@ def bloklara_birlestir(satirlar):
 # --------------------------------------------------------------------------- #
 # Goruntu kaynaklari
 # --------------------------------------------------------------------------- #
+_KARE_KILIDI = threading.Lock()
+
+
 class EkranKaynagi:
     def __init__(self, no):
         import mss
@@ -415,7 +420,8 @@ class EkranKaynagi:
         self.ad = f"Ekran {no} ({self._ekran['width']}x{self._ekran['height']})"
 
     def kare(self):
-        return np.asarray(self._mss.grab(self._ekran))[:, :, :3]
+        with _KARE_KILIDI:   # mss ayni anda iki is parcacigindan kullanilamaz
+            return np.asarray(self._mss.grab(self._ekran))[:, :, :3]
 
 
 class KameraKaynagi:
@@ -583,19 +589,20 @@ class Takipci:
     def __init__(self, cevirmen):
         self.cevirmen = cevirmen
         self.ogeler = {}
-        self.onceki_t = None
+        self._onceki = {}    # bolge -> o bolgenin bir onceki okuma zamani
+        self.kilit = threading.Lock()
         self._oturum = int(time.time())
         self._sayac = 0
         # son gorulen yazilar: bir sonraki cumlenin cevirisine baglam olur (konusmanin akisi,
         # "o/onu" kimi kastediyor, ayni hitap). DeepL'de baglam kotadan dusmez.
         self._gecmis = []
 
-    def _eslestir(self, b, kullanilan):
+    def _eslestir(self, b, kullanilan, bolge="tam"):
         """Ayni yaziyi bir onceki okumada bul. Once ayni yerde arar; bulamazsa kayan yazi
         (jenerik, kayan liste) olabilir diye ayni hizada, yukari/asagi kaymis halini arar."""
         aday, aday_mesafe = None, None
         for o in self.ogeler.values():
-            if o["bitis"] is not None or o["id"] in kullanilan:
+            if o["bitis"] is not None or o["id"] in kullanilan or o["bolge"] != bolge:
                 continue
             benzerlik = difflib.SequenceMatcher(None, o["blok"]["anahtar"], b["anahtar"]).ratio()
             if benzerlik <= 0.9:  # sadece OCR farklari; yeni cumle yeni oge olur
@@ -610,7 +617,23 @@ class Takipci:
                     aday, aday_mesafe = o, mesafe
         return aday
 
-    def guncelle(self, bloklar, t):
+    def guncelle(self, bloklar, t, bolge="tam", serit_y=None):
+        """bolge="tam": tum ekran okumasi, "serit": sadece alttaki altyazi seridi (daha sik okunur).
+        serit_y: seridin ust kenari (piksel). Her yazinin tek bir sahibi olur: serit icindeki
+        yazilar seridin, digerleri (ve seride kayarak giren jenerik gibi yazilar) tam okumanin.
+        Boylece iki okuma ayni yaziyi iki kez gostermez; her biri sadece kendi yazilarinin
+        kayboldugunu soyleyebilir."""
+        aktif_tam = [o for o in self.ogeler.values() if o["bolge"] == "tam" and o["bitis"] is None]
+        if serit_y is not None:
+            if bolge == "tam":
+                # serit icinde kalan yazi seridin isi; yalniz zaten takip ettigimiz (kayan) yazi kalir
+                bloklar = [b for b in bloklar
+                           if b["y"] < serit_y or self._eslestir(b, set(), "tam") is not None]
+            else:
+                # seridin ust kenarina degen (yarim okunmus) ya da tam okumanin bir yazisiyla
+                # cakisan satirlar seridin degil
+                bloklar = [b for b in bloklar if b["y"] > serit_y + 2
+                           and not any(_kesisir(o["blok"], b) for o in aktif_tam)]
         gorulen = set()
         simdiki = [b["metin"] for b in bloklar]
         onceki = [m for m in self._gecmis if m not in simdiki]
@@ -620,13 +643,20 @@ class Takipci:
             if m not in self._gecmis:
                 self._gecmis.append(m)
         del self._gecmis[:-6]
+        onceki_t = self._onceki.get(bolge)
         for b in bloklar:
-            o = self._eslestir(b, gorulen)
+            o = self._eslestir(b, gorulen, bolge)
             if o is None:
                 self._sayac += 1
-                basla = (self.onceki_t if self.onceki_t is not None else t) - self.PAY
-                o = {"id": f"{self._oturum}-{self._sayac}", "basla": basla, "bitis": None, "tr": None}
+                basla = (onceki_t if onceki_t is not None else t) - self.PAY
+                o = {"id": f"{self._oturum}-{self._sayac}", "basla": basla, "bitis": None,
+                     "tr": None, "bolge": bolge}
                 self.ogeler[o["id"]] = o
+                if bolge == "tam" and serit_y is not None and b["y"] + b["h"] > serit_y:
+                    # serit sinirina tasan yeni yazi: seridin ayni yerdeki yarim okumasi biter
+                    for k in self.ogeler.values():
+                        if k["bolge"] == "serit" and k["bitis"] is None and _kesisir(k["blok"], b):
+                            k["bitis"] = t
             o.update(blok=b, kayip=0, ilk_kayip=None)
             # konum gecmisi: sayfa kayan yazilarin aradaki konumunu buradan hesaplar
             o.setdefault("iz", []).append((t, b["x"], b["y"]))
@@ -642,6 +672,8 @@ class Takipci:
             if o["id"] in gorulen:
                 continue
             if o["bitis"] is None:
+                if o["bolge"] != bolge:
+                    continue          # baska okumanin yazisi; onun kayboldugunu o soyler
                 o["kayip"] += 1
                 if o["kayip"] == 1:
                     o["ilk_kayip"] = t
@@ -650,8 +682,13 @@ class Takipci:
             elif t - o["bitis"] > 5:
                 del self.ogeler[o["id"]]
 
-        self.onceki_t = t
+        self._onceki[bolge] = t
         return list(self.ogeler.values())
+
+
+def _kesisir(a, b):
+    return (min(a["x"] + a["w"], b["x"] + b["w"]) > max(a["x"], b["x"])
+            and min(a["y"] + a["h"], b["y"] + b["h"]) > max(a["y"], b["y"]))
 
 
 def ogelere_cevir(ogeler, gen, yuk):
@@ -712,6 +749,9 @@ def main():
     p.add_argument("--aralik", type=float, default=0.15, help="iki okuma arasi en az sure (sn)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ayrinti", action="store_true", help="her okumada ne goruldugunu yazdir")
+    p.add_argument("--serit", type=float, default=0.72,
+                   help="altyazi seridinin ust kenari (ekran yuksekliginin orani). Bu seritteki "
+                        "yazilar ayri ve daha sik okunur (konusmalar daha cabuk yakalanir). 0 = kapali")
     a = p.parse_args()
 
     if a.liste:
@@ -719,7 +759,9 @@ def main():
         return
     env_oku()
     cevirmen = Cevirmen(a.cevirmen)
-    ocr = ocr_yukle()
+    # 8 cekirdek / 16 is parcacigi icin olculdu: serit 4 + tam ekran 8 is parcacigi en hizlisi
+    # (serit ~0,22 sn, tam ~0,44 sn; ikisi de tum cekirdekleri isteyince birbirini yavaslatiyor)
+    ocr = ocr_yukle(intra_op_num_threads=8) if a.serit and not a.resim else ocr_yukle()
 
     if a.resim:
         tek_resim(a.resim, ocr, cevirmen)
@@ -737,6 +779,39 @@ def main():
     print(f"OBS adresi     : http://localhost:{a.port}")
     print("Durdurmak icin Ctrl+C\n")
 
+    def isle(kare, t, bolge, serit_y, y0, ocr_):
+        yuk, gen = kare.shape[:2]
+        parca = np.ascontiguousarray(kare[y0:]) if y0 else kare
+        bloklar = bloklara_birlestir(yazilari_bul(ocr_, parca))
+        for b in bloklar:
+            b["y"] += y0
+        with takipci.kilit:
+            ogeler = takipci.guncelle(bloklar, t, bolge, serit_y)
+            yayinci.gonder(ogelere_cevir(ogeler, gen, yuk))
+        if a.ayrinti:
+            print(f"[{bolge} {time.time() - t:.2f} sn] okunan={[b['metin'][:30] for b in bloklar]}")
+
+    def serit_dongusu():
+        # serit kucuk: OCR'in onu buyutmesine gerek yok (buyutunce tam ekrandan yavas oluyordu)
+        ocr_s = ocr_yukle(det_limit_side_len=1920, det_limit_type="max", intra_op_num_threads=4)
+        while True:
+            t = time.time()
+            kare = kaynak.kare()
+            if kare is None:
+                time.sleep(0.5)
+                continue
+            y0 = int(kare.shape[0] * a.serit)
+            try:
+                isle(kare, t, "serit", y0, y0, ocr_s)
+            except Exception as e:  # noqa: BLE001 - serit hatasi tum programi durdurmasin
+                print(f"!! serit okuma hatasi: {e}")
+                time.sleep(1)
+            time.sleep(max(0.0, 0.05 - (time.time() - t)))
+
+    if a.serit:
+        threading.Thread(target=serit_dongusu, daemon=True).start()
+        print(f"Altyazi seridi : ekranin alt %{round((1 - a.serit) * 100)}'i ayrica okunuyor")
+
     son_kayit = time.time()
     try:
         while True:
@@ -745,13 +820,8 @@ def main():
             if kare is None:
                 time.sleep(0.5)
                 continue
-            yuk, gen = kare.shape[:2]
-            bloklar = bloklara_birlestir(yazilari_bul(ocr, kare))
-            ogeler = takipci.guncelle(bloklar, t)
-            yayinci.gonder(ogelere_cevir(ogeler, gen, yuk))
-            if a.ayrinti:
-                print(f"[{time.time() - t:.2f} sn] okunan={[b['metin'][:30] for b in bloklar]} "
-                      f"takip={[(o['tr'] or '...')[:20] for o in ogeler if o['bitis'] is None]}")
+            serit_y = int(kare.shape[0] * a.serit) if a.serit else None
+            isle(kare, t, "tam", serit_y, 0, ocr)
 
             if time.time() - son_kayit > 30:
                 cevirmen.kaydet()
