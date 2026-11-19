@@ -44,6 +44,8 @@
     font-weight: 600; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
     transform: translate(-50%, calc(-100% - 0.15em - var(--kaydir, 0px)));
   }
+  /* sabit yer: Turkce her zaman ayni yerde, oyunun altyazisinin hemen ustunde (ciftleriYerlestir) */
+  .diyalog.cift.sabit { transform: translate(-50%, -100%); }
 </style>
 </head>
 <body>
@@ -53,6 +55,11 @@
   const GECIKME = parseInt(p.get("gecikme") ?? "2500");
   const DIYALOG_STILI = p.get("altyazi") !== "oyun";
   const CIFT = !["oyun", "ort"].includes(p.get("altyazi"));
+  // Turkce altyazi sabit yerde mi (varsayilan) yoksa her Ingilizce satirin ustunde mi (?yer=satir)
+  const SABIT = p.get("yer") !== "satir";
+  // sabit Turkce satirin alt kenari (ekran yuksekliginin orani). GTA 6'da Ingilizce altyazi
+  // %84-93 arasinda; 0.83 = iki satirlik Ingilizcenin hemen ustu. ?ty=0.80 gibi degistirilebilir.
+  const SABIT_Y = parseFloat(p.get("ty") ?? "0.83");
   const port = p.get("port") || "8765";
 
   const ogeler = new Map();   // id -> veri (programdan gelen son hali)
@@ -87,6 +94,7 @@
   }
 
   function konumla(d, o, sanal) {
+    if (d.classList.contains("sabit")) return;   // yeri ciftleriYerlestir'de
     const [x, y] = konum(o, sanal);
     d.style.top = (y * 100) + "vh";
     d.style.left = ((d._altyazi ? x + o.w / 2 : x) * 100) + "vw";
@@ -116,6 +124,7 @@
     d.classList.toggle("diyalog", DIYALOG_STILI && altyazi && o.y > 0.6);
     const cift = CIFT && d.classList.contains("diyalog");
     d.classList.toggle("cift", cift);
+    d.classList.toggle("sabit", cift && SABIT);
     d.style.visibility = "";
     d.style.left = ((altyazi ? merkez : o.x) * 100) + "vw";
     // cift altyazida kutu yazinin kendi genisliginde (sola dayali dar bir sutuna sikismasin)
@@ -125,7 +134,9 @@
       // kadar sarar). Ceviri henuz gelmediyse hic gosterme: Ingilizce zaten okunuyor.
       d.style.minHeight = ""; d.style.minWidth = "";
       d.style.maxWidth = "80vw";
-      d.style.fontSize = (Math.min(o.satir, 0.045) * 0.75 * innerHeight * 1.25) + "px";
+      // sabit yerde yazi boyu da sabit (her satirda buyuyup kuculmesin)
+      d.style.fontSize = (SABIT ? 0.03 * innerHeight
+                                : Math.min(o.satir, 0.045) * 0.75 * innerHeight * 1.25) + "px";
       if (!o.tr) d.style.visibility = "hidden";
       return;
     }
@@ -167,10 +178,20 @@
 
   function ciftleriYerlestir(sanal) {
     const W = innerWidth, H = innerHeight;
-    const engel = [], cift = [];
+    const engel = [], cift = [], sabitler = [];
+    // sabit yer: Ingilizce altyazinin (3 satir olsa bile) hemen ustu, yoksa SABIT_Y
+    let alt = SABIT_Y * H;
+    for (const [id, o] of ogeler) {
+      if (o.basla > sanal || (o.bitis !== null && sanal >= o.bitis)) continue;
+      if (o.y > 0.6 && Math.abs(o.x + o.w / 2 - 0.5) < 0.06) alt = Math.min(alt, o.y * H - 6);
+    }
     for (const [id, d] of kutular) {
       const o = ogeler.get(id);
       if (!o) continue;
+      if (d.classList.contains("sabit")) {
+        if (d.style.visibility !== "hidden") sabitler.push([o.y, d]);
+        continue;
+      }
       const [x, y] = konum(o, sanal);
       engel.push({ id, l: x * W, t: y * H, r: (x + o.w) * W, b: (y + o.h) * H });   // orijinal yazi
       if (!d.classList.contains("cift")) {
@@ -208,6 +229,13 @@
       }
       if (k) d.style.setProperty("--kaydir", k + "px");
       engel.push({ id, l: r.left, t: r.top - k, r: r.right, b: r.bottom - k });
+    }
+    // ayni anda birden fazla Turkce satir varsa ust uste dizilir (alttaki Ingilizcenin cevirisi altta)
+    sabitler.sort((a, b) => b[0] - a[0]);
+    for (const [, d] of sabitler) {
+      d.style.left = "50vw";
+      d.style.top = alt + "px";
+      alt -= d.offsetHeight + 4;
     }
   }
 

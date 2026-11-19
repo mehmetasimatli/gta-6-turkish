@@ -328,8 +328,18 @@ def _buyuk_harf(metin):
 def harf_uydur(en, tr):
     """Ingilizce yazi BUYUK harfliyse Turkcesi de oyle olsun ("VIEW ON MAP" -> "HARİTADA GÖR").
     Turkce kurali: i -> İ (Python'un upper()'i "i"yi "I" yapar)."""
-    if tr and _buyuk_harf(en) and not _buyuk_harf(tr):
+    if not tr:
+        return tr
+    # cevrilmemis bir isim onbellekte baska harf/bosluk duzeniyle duruyorsa ("KEYLENTO" ~
+    # "Keyl ento"): oyundaki yazi oldugu gibi kalsin (TR == EN -> kutu cizilmez)
+    if _sade(tr) == _sade(en):
+        return en
+    if _buyuk_harf(en) and not _buyuk_harf(tr):
         return tr.replace("i", "İ").upper()
+    # tersi: onbellekteki ceviri BUYUK harfli bir tabeladan geldiyse normal yaziya cevir
+    if _buyuk_harf(tr) and not _buyuk_harf(en) and any(c.islower() for c in en):
+        kucuk = tr.replace("I", "ı").replace("İ", "i").lower()
+        return kucuk[:1].replace("i", "İ").upper() + kucuk[1:]
     return tr
 
 
@@ -424,6 +434,32 @@ def bloklara_birlestir(satirlar):
             "zemin": tuple(int(np.median([s["zemin"][i] for s in ss])) for i in range(3)),
             "metin": metin, "anahtar": anahtar_yap(metin),
         })
+    return sonuc
+
+
+def altyazi_satirlarini_birlestir(bloklar):
+    """Sadece-altyazi modunda: ekranin ortasinda alt alta duran bloklar ayni altyazidir.
+    bloklara_birlestir renk/boy olcumune bakar; oyun arka plani degistikce renk olcumu oynar ve
+    iki satirlik altyazi bir okumada tek, bir okumada iki parca cikar -> Turkce yarim cumle ile
+    tam cumle arasinda gidip gelir. Burada renge bakmadan, sadece araliga bakarak birlestirilir."""
+    bloklar = sorted(bloklar, key=lambda b: b["y"])
+    sonuc = []
+    for b in bloklar:
+        if sonuc:
+            u = sonuc[-1]
+            satir = max(u["satir_boyu"], b["satir_boyu"])
+            bosluk = b["y"] - (u["y"] + u["h"])
+            if -0.3 * satir < bosluk < 0.6 * satir:
+                x1, y1 = min(u["x"], b["x"]), u["y"]
+                x2, y2 = max(u["x"] + u["w"], b["x"] + b["w"]), max(u["y"] + u["h"], b["y"] + b["h"])
+                n = u["satir_sayisi"] + b["satir_sayisi"]
+                metin = u["metin"] + " " + b["metin"]
+                u.update(x=x1, y=y1, w=x2 - x1, h=y2 - y1, satir_sayisi=n,
+                         satir_boyu=(u["satir_boyu"] * u["satir_sayisi"]
+                                     + b["satir_boyu"] * b["satir_sayisi"]) / n,
+                         metin=metin, anahtar=anahtar_yap(metin))
+                continue
+        sonuc.append(dict(b))
     return sonuc
 
 
@@ -748,8 +784,18 @@ class Takipci:
             del o["iz"][:-12]
             gorulen.add(o["id"])
             tr = b["metin"] if self.cevirmen.isim_mi(b["metin"]) else self.cevirmen.bul(b["anahtar"])
-            if tr is not None:
+            # OCR ayni yaziyi her okumada biraz farkli okur ("I know" / "I knowI'm"); her okumanin
+            # cevirisi de biraz farkli olur -> ekrandaki Turkce titrer. Ceviri bir kez konduysa
+            # Ingilizce gercekten degismedikce (%90+ benzer) eskisi kalir.
+            eski = o.get("tr_anahtar")
+            ayni_yazi = bool(o["tr"]) and eski is not None and (
+                eski == b["anahtar"]
+                or difflib.SequenceMatcher(None, _sade(eski), _sade(b["anahtar"])).ratio() >= 0.9)
+            if ayni_yazi:
+                pass
+            elif tr is not None:
                 o["tr"] = harf_uydur(b["metin"], tr)
+                o["tr_anahtar"] = b["anahtar"]
             elif o["tr"] is None:
                 self.cevirmen.iste({b["anahtar"]: b["metin"]}, baglam)
 
@@ -894,6 +940,10 @@ def main():
             # altyazilar ekranin ortasina hizalidir; kosedeki tus ipuclari, harita, sag alttaki
             # gorev adi gibi yazilar Ingilizce kalir
             bloklar = [b for b in bloklar if abs(b["x"] + b["w"] / 2 - gen / 2) < 0.04 * gen]
+            # plaka / kod gibi bosluksuz ve rakamli yazilar altyazi degildir (orn. "J264B7")
+            bloklar = [b for b in bloklar
+                       if " " in b["metin"].strip() or not any(c.isdigit() for c in b["metin"])]
+            bloklar = altyazi_satirlarini_birlestir(bloklar)
         with takipci.kilit:
             ogeler = takipci.guncelle(bloklar, t, bolge, serit_y)
             yayinci.gonder(ogelere_cevir(ogeler, gen, yuk))
