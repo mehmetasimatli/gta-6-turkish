@@ -84,7 +84,8 @@ class Cevirmen:
             if not anahtar:
                 sys.exit("!! DEEPL_API_KEY bulunamadi. .env dosyasina ekleyin.")
             self._deepl = deepl
-            self._t = deepl.DeepLClient(anahtar)
+            # kutuphane varsayilani 5 kez tekrar dener, beklemeleri uzar; canli yayinda gec ceviri ise yaramaz
+            self._t = deepl.DeepLClient(anahtar, max_retries=1, timeout_s=5.0)
             k = self._t.get_usage().character
             print(f"DeepL kotasi   : {k.count:,} / {k.limit:,} karakter kullanildi")
         elif tur == "google":
@@ -176,15 +177,27 @@ class Cevirmen:
             self._bekleyen.update(yeni)
             self._kuyruk.put((yeni, baglam))
 
+    ISTEK_SURESI = 10  # sn: DeepL bu surede cevap vermezse istek birakilir, sonraki gorulmede tekrar denenir
+
     def _arka_plan(self):
+        # Ilk canli yayinda bir DeepL istegi cevapsiz kalip ceviriyi tumden durdurdu (OCR calismaya
+        # devam etti, ekranda hep Ingilizce). Istek ayri is parcaciginda yapilir; takilirsa beklenmez.
         while True:
             metinler, baglam = self._kuyruk.get()
-            try:
-                self.cevir(metinler, baglam)
-            except Exception as e:  # noqa: BLE001 - tek bir hata ceviriyi tumden durdurmasin
-                print(f"!! ceviri hatasi: {e!r}"[:200])
-            finally:
-                self._bekleyen.difference_update(metinler)
+
+            def is_(metinler=metinler, baglam=baglam):
+                try:
+                    self.cevir(metinler, baglam)
+                except Exception as e:  # noqa: BLE001 - tek bir hata ceviriyi tumden durdurmasin
+                    print(f"!! ceviri hatasi: {e!r}"[:200])
+
+            # daemon: takilan istek programin kapanmasini da engellemesin
+            calisan = threading.Thread(target=is_, daemon=True)
+            calisan.start()
+            calisan.join(self.ISTEK_SURESI)
+            if calisan.is_alive():
+                print(f"!! ceviri {self.ISTEK_SURESI} sn'de gelmedi, birakildi (tekrar denenecek)")
+            self._bekleyen.difference_update(metinler)
 
     def cevir(self, metinler, baglam=None):
         """{anahtar: ingilizce} -> {anahtar: turkce}. Tek istekte toplu ceviri.
@@ -833,7 +846,12 @@ def main():
     p.add_argument("--serit", type=float, default=0.72,
                    help="altyazi seridinin ust kenari (ekran yuksekliginin orani). Bu seritteki "
                         "yazilar ayri ve daha sik okunur (konusmalar daha cabuk yakalanir). 0 = kapali")
+    p.add_argument("--hepsi", action="store_true",
+                   help="tum ekrani cevir (menu, telefon, gorev yazilari...). Varsayilan: sadece altyazilar "
+                        "(alt seritte ekranin ortasina hizali yazilar)")
     a = p.parse_args()
+    if not a.hepsi and not a.resim:
+        a.serit = a.serit or 0.72
 
     if a.liste:
         kaynaklari_listele()
@@ -842,7 +860,12 @@ def main():
     cevirmen = Cevirmen(a.cevirmen)
     # 8 cekirdek / 16 is parcacigi icin olculdu: serit 4 + tam ekran 8 is parcacigi en hizlisi
     # (serit ~0,22 sn, tam ~0,44 sn; ikisi de tum cekirdekleri isteyince birbirini yavaslatiyor)
-    ocr = ocr_yukle(intra_op_num_threads=8) if a.serit and not a.resim else ocr_yukle()
+    if a.resim:
+        ocr = ocr_yukle()
+    elif a.hepsi:
+        ocr = ocr_yukle(intra_op_num_threads=8) if a.serit else ocr_yukle()
+    else:
+        ocr = None  # sadece altyazi: tam ekran okunmaz
 
     if a.resim:
         tek_resim(a.resim, ocr, cevirmen)
@@ -867,6 +890,10 @@ def main():
         bloklar = bloklara_birlestir(yazilari_bul(ocr_, parca))
         for b in bloklar:
             b["y"] += y0
+        if not a.hepsi:
+            # altyazilar ekranin ortasina hizalidir; kosedeki tus ipuclari, harita, sag alttaki
+            # gorev adi gibi yazilar Ingilizce kalir
+            bloklar = [b for b in bloklar if abs(b["x"] + b["w"] / 2 - gen / 2) < 0.04 * gen]
         with takipci.kilit:
             ogeler = takipci.guncelle(bloklar, t, bolge, serit_y)
             yayinci.gonder(ogelere_cevir(ogeler, gen, yuk))
@@ -875,7 +902,9 @@ def main():
 
     def serit_dongusu():
         # serit kucuk: OCR'in onu buyutmesine gerek yok (buyutunce tam ekrandan yavas oluyordu)
-        ocr_s = ocr_yukle(det_limit_side_len=1920, det_limit_type="max", intra_op_num_threads=4)
+        # tam ekran okunmuyorsa butun cekirdekler seridin
+        ocr_s = ocr_yukle(det_limit_side_len=1920, det_limit_type="max",
+                          intra_op_num_threads=4 if a.hepsi else 8)
         while True:
             t = time.time()
             kare = kaynak.kare()
@@ -893,11 +922,19 @@ def main():
     if a.serit:
         threading.Thread(target=serit_dongusu, daemon=True).start()
         print(f"Altyazi seridi : ekranin alt %{round((1 - a.serit) * 100)}'i ayrica okunuyor")
+    print("Mod            : " + ("tum ekran cevriliyor (--hepsi)" if a.hepsi
+                                 else "sadece altyazilar (tum ekran icin --hepsi)"))
 
     son_kayit = time.time()
     try:
         while True:
             t = time.time()
+            if not a.hepsi:  # okuma serit is parcaciginda; burada sadece onbellek kaydedilir
+                time.sleep(1)
+                if time.time() - son_kayit > 30:
+                    cevirmen.kaydet()
+                    son_kayit = time.time()
+                continue
             kare = kaynak.kare()
             if kare is None:
                 time.sleep(0.5)

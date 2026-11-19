@@ -244,10 +244,17 @@
     ];
     ornek.forEach((o, i) => kutuGuncelle(Object.assign(document.body.appendChild(document.createElement("div")), { className: "oge" }), o));
   } else {
-    new EventSource(`http://localhost:${port}/events`).onmessage = (ev) => {
+    const kaynak = new EventSource(`http://localhost:${port}/events`);
+    // program yeniden baslayinca eski yazilar ekranda kalmasin; yeni program guncel listeyi yollar
+    kaynak.onopen = () => ogeler.clear();
+    kaynak.onmessage = (ev) => {
       sonMesaj = Date.now();
       const veri = JSON.parse(ev.data);
       for (const o of veri.ogeler) ogeler.set(o.id, o);
+      // programin listeden "bitis" vermeden dusurdugu yazi ekranda takili kalmasin:
+      // simdi bitmis say, gecikme dolunca normal yoldan silinir
+      const gelen = new Set(veri.ogeler.map((o) => o.id));
+      for (const [id, o] of ogeler) if (!gelen.has(id) && o.bitis === null) o.bitis = sonMesaj;
       engellerAyarla(veri.engeller || []);
     };
     requestAnimationFrame(dongu);
