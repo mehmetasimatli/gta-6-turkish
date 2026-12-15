@@ -1,74 +1,88 @@
-# GTA 6 Türkçe Ekran Çevirisi
+# GTA 6 Live Translation Overlay
 
-PS5'ten Kick'e yayın yaparken oyundaki tüm İngilizce yazıları (altyazılar, menüler,
-görev yazıları) okuyup DeepL ile Türkçeye çevirir ve OBS'te her yazının tam üstüne
-Türkçesini koyar. İzleyici İngilizceyi hiç görmez.
+Real-time Turkish translation of everything written on screen in a console game, for live streams.
 
-## Nasıl çalışır
+While streaming from a PS5 to Kick, the tool reads all English text in the game (subtitles, menus,
+mission text), translates it with DeepL and places the Turkish translation exactly on top of each
+piece of text in OBS. Viewers follow the game in Turkish.
+
+[Türkçe README](README.tr.md)
+
+## How it works
 
 ```
-PS5 ─► Capture card ─► OBS "oyun" kaynağı
+PS5 ─► Capture card ─► OBS "game" source
                           │
-                          ├─► Sanal Kamera (gecikmesiz) ─► altyazi.py: ekrandaki yazıları okur (RapidOCR)
-                          │                                   └─► DeepL ile çevirir (önbellekli)
+                          ├─► Virtual Camera (no delay) ─► altyazi.py: reads the text on screen (RapidOCR)
+                          │                                   └─► translates it with DeepL (cached)
                           │
-                          └─► "Oyun Gecikmeli" sahnesi (2,5 sn gecikmeli) ─► yayın
-                                   + "ceviri" tarayıcı kaynağı (http://localhost:8765) üstte
+                          └─► "Delayed game" scene (2.5 s delay) ─► stream
+                                   + "translation" browser source (http://localhost:8765) on top
 ```
 
-Yayın görüntüsü 2,5 sn geride olduğu için program her yazının çevirisini izleyici
-o yazıyı görmeden hazırlar. Her yazının başlangıç/bitiş anı tutulur; sayfa Türkçeyi
-tam o aralıkta gösterir. Çeviri henüz gelmediyse boş siyah kutu İngilizceyi kapatır.
+The stream runs 2.5 seconds behind the game, so every translation is ready before viewers see the
+original text. The start and end time of each piece of text is tracked, and the overlay shows the
+Turkish version during exactly that window. If a translation is not ready yet, a blank box hides the
+English.
 
-## Kurulum (bir kez)
+## Highlights
 
-1. `.env` dosyası (GitHub'a yüklenmez):
+- OCR on a live 1080p60 capture, translation through DeepL with a cache, and an overlay positioned
+  over each piece of text
+- No English text leaked across 542 test frames
+- Subtitles are read on their own thread about every 0.2 s while the rest of the screen is read in
+  parallel. In tests the average time until a translation is ready dropped from 0.59 s to 0.33 s,
+  and the worst case from 1.25 s to 0.70 s
+- Text colour and background are measured from the game; titles, menu items and speaker names get
+  their own boxes; scrolling text is tracked
+- Dual subtitles by default: the game's English subtitle stays and the Turkish one appears above it
+- A manual dictionary (`sozluk.json`) fixes wrong translations, and a list of names (`isimler.txt`)
+  keeps game, place and character names untranslated, case-sensitive
+- OBS is configured automatically over the OBS WebSocket API (delayed scene, audio delay, alignment)
+
+## Tech
+
+Python, RapidOCR, DeepL API, OBS WebSocket, HTML/JavaScript overlay
+
+## Setup
+
+1. Create a `.env` file (never committed):
    ```
-   DEEPL_API_KEY=...:fx
+   DEEPL_API_KEY=...
    OBS_WS_PASSWORD=...
    ```
-2. Python ortamı:
+2. Python environment (Windows):
    ```
    python -m venv .venv
    .venv\Scripts\pip install -r requirements.txt
    ```
 3. OBS:
-   - Araçlar → WebSocket Sunucu Ayarları → etkin.
-   - Sahnede `oyun` (oyun görüntüsü) ve `ceviri` (Tarayıcı, 1920x1080) kaynakları.
-   - Sanal Kamera ⚙️ → Çıkış Türü: **Kaynak**, Kaynak: **oyun**.
-   - `.venv\Scripts\python.exe obs_kurulum.py` → gecikmeli sahneyi, ses gecikmesini ve
-     hizalamayı otomatik ayarlar. Capture card gelince:
-     `obs_kurulum.py --oyun "<capture kaynağı>" --ses "<capture kaynağı>"`
+   - Tools → WebSocket Server Settings → enabled.
+   - In the scene, a `oyun` source (game capture) and a `ceviri` source (Browser, 1920x1080).
+   - Virtual Camera settings → Output type: **Source**, Source: **oyun**.
+   - Run `.venv\Scripts\python.exe obs_kurulum.py` to set up the delayed scene, the audio delay and
+     the alignment. With a capture card:
+     `obs_kurulum.py --oyun "<capture source>" --ses "<capture source>"`
 
-## Kullanım
+## Usage
 
-OBS'i açın, sonra `baslat.bat`'a (masaüstünde "GTA Ceviri") çift tıklayın.
+Start OBS, then double-click `baslat.bat`.
 
-Faydalı seçenekler (`altyazi.py`):
-- `--liste` : ekranları/kameraları listeler (Sanal Kamera numarasını bulmak için)
-- `--kaynak kamera:N` : Sanal Kamera numarası (capture kart takılıyken 2)
-- `--resim dosya.png` : tek bir ekran görüntüsünü dener
-- `--cevirmen test` : DeepL kullanmadan yerleşimi dener
-- `--ayrinti` : her okumada ne görüldüğünü yazdırır
+Useful options for `altyazi.py`:
+- `--liste`: list screens and cameras (to find the Virtual Camera number)
+- `--kaynak kamera:N`: Virtual Camera number
+- `--resim file.png`: test a single screenshot
+- `--cevirmen test`: test the layout without calling DeepL
+- `--ayrinti`: print what was read on every pass
+- `--serit 0`: turn off the separate subtitle reader
 
-## Durum (Kasım 2026)
+## Status
 
-- [x] Ekran okuma + DeepL çeviri + önbellek
-- [x] OBS'te birebir hizalı, gecikmeli yerleşim (testte 542 karede 0 İngilizce sızıntı)
-- [x] OBS WebSocket ile otomatik kurulum
-- [x] Capture card: UGREEN 25773 (OBS'te MJPEG 1080p60 seçili olmalı; YUY2 siyah ekran verir)
-- [x] Yazı rengi/zemini oyundan ölçülüyor, başlıklar ayrı, kayan yazılar takip ediliyor
-- [x] `sozluk.json`: DeepL'in yanlış çevirdiklerini elle düzeltme
-- [x] `isimler.txt`: çevrilmeyecek isimler (oyun/yer/karakter adları). Büyük/küçük harfe
-      duyarlı: "A Way Out" korunur, cümle içindeki "a way out" çevrilir. Elle doldurulur
-      (otomatik öğrenme OCR hatalarını da isim sandığı için kaldırıldı).
-- [x] Büyük başlık + küçük alt başlık, menü öğeleri ve konuşan kişinin adı ("ALEXIOS") ayrı kutularda
-- [x] Çift altyazı (varsayılan): oyunun İngilizce altyazısı kalır, Türkçesi sarı yazıyla hemen
-      üstünde. `?altyazi=ort` → İngilizceyi siyah kutuyla örter, `?altyazi=oyun` → eski renk ölçümlü hal
-- [x] `sozluk.json`'da GTA 6 arayüz kelimeleri (Turn Left, View on map, Drink...), BÜYÜK harfli
-      yazının çevirisi de büyük harf; DeepL'e GTA bağlamı + samimi dil
-- [x] Altyazı şeridi (ekranın alt %28'i) ayrı bir iş parçacığında ~0,2 sn'de bir okunur;
-      ekranın geri kalanı paralel. Testte çevirinin hazır olma süresi ort. 0,59 → 0,33 sn,
-      en kötü 1,25 → 0,70 sn. Kapatmak için `--serit 0`
-- [ ] GTA argosu için sözlük (ör. "bricks" → uyuşturucu paketi)
-- [ ] Sanal Kamera numarasını otomatik bulma
+- [x] Screen reading, DeepL translation and cache
+- [x] Pixel-aligned, delayed overlay in OBS
+- [x] Automatic OBS setup over WebSocket
+- [x] Capture card support (MJPEG 1080p60)
+- [x] Manual dictionary and protected names
+- [x] Parallel subtitle reader
+- [ ] Slang dictionary for GTA
+- [ ] Automatic detection of the Virtual Camera number
